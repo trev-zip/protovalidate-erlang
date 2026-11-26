@@ -13,11 +13,24 @@
 %% {error, <<"no such attribute: name">>} = cel_expr:eval(Program, #{}).
 %% '''
 %%
-%% There is no type checker yet: names and functions are resolved as the
+%% An environment that declares its variables' types is type-checked as it
+%% compiles, as cel-go checks expressions, so that an expression that refers
+%% to something undeclared or calls a function with the wrong types fails
+%% to compile rather than to evaluate; custom functions then declare their
+%% overloads too (see {@link cel_expr_types} for how types are written):
+%%
+%% ```
+%% Env = #{variables => #{<<"name">> => string}},
+%% {ok, Program} = cel_expr:compile(<<"size(name) > 0">>, Env),
+%% {error, [#{message := <<"found no matching overload for '_>_' applied to '(int, string)'">>}]} =
+%%     cel_expr:compile(<<"size(name) > 'a'">>, Env).
+%% '''
+%%
+%% Without declarations, names and functions are resolved as the
 %% expression is evaluated.
 -module(cel_expr).
 
--export([parse/1, parse/2, format_error/2, compile/1, compile/2, eval/2, error/1]).
+-export([parse/1, parse/2, format_error/2, check/2, compile/1, compile/2, eval/2, error/1]).
 
 -export_type([parse_options/0, parse_error/0, env/0, program/0, activation/0]).
 
@@ -25,10 +38,16 @@
 
 -type parse_options() :: cel_expr_parser:options().
 
-%% How an expression is parsed (see {@link cel_expr_parser}) and evaluated
-%% (see {@link cel_expr_eval}).
+%% How an expression is parsed (see {@link cel_expr_parser}), checked when
+%% `variables' declares the variables' types (with `function_types'
+%% declaring custom functions' overloads, as argument types, a receiver's
+%% first, and a result type), and evaluated (see {@link cel_expr_eval}).
 -type env() :: #{
     parse => parse_options(),
+    variables => #{binary() => cel_expr_types:type()},
+    function_types => #{
+        {binary(), global | receiver} => [{[cel_expr_types:type()], cel_expr_types:type()}]
+    },
     container => binary(),
     constants => #{binary() => cel_expr_value:value()},
     provider => cel_expr_provider:provider(),
@@ -72,9 +91,31 @@ compile(Source) ->
 -spec compile(unicode:chardata(), env()) -> {ok, program()} | {error, [parse_error()]}.
 compile(Source, Env) ->
     case parse(Source, maps:get(parse, Env, #{})) of
-        {ok, Ast} -> {ok, cel_expr_eval:plan(Ast, Env)};
-        {error, _} = Error -> Error
+        {ok, Ast} when is_map_key(variables, Env) ->
+            case check(Ast, Env) of
+                {ok, _} -> {ok, cel_expr_eval:plan(Ast, Env)};
+                {error, _} = Error -> Error
+            end;
+        {ok, Ast} ->
+            {ok, cel_expr_eval:plan(Ast, Env)};
+        {error, _} = Error ->
+            Error
     end.
+
+%% @doc Type-checks a parsed expression in an environment that declares its
+%% variables: each node's type, by ID, and the expression's (`output').
+-spec check(cel_expr_ast:ast(), env()) ->
+    {ok, cel_expr_checker:checked()} | {error, [parse_error()]}.
+check(Ast, Env) ->
+    Overloads = [
+        {Name, Style, Args, Result}
+     || {Name, Style} := Signatures <- maps:get(function_types, Env, #{}),
+        {Args, Result} <- Signatures
+    ],
+    CheckerEnv = maps:with([container, provider, extensions], Env),
+    cel_expr_checker:check(Ast, CheckerEnv#{
+        variables => maps:get(variables, Env, #{}), functions => Overloads
+    }).
 
 %% @doc Evaluates a compiled expression with the variables of
 %% `Activation'.

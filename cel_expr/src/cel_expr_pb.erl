@@ -20,8 +20,8 @@
 
 -behaviour(cel_expr_provider).
 
--export([provider/1, pool/1, message/3, encode/1, wire_index/1]).
--export([field/4, has_field/4, new_message/3, find_type/2, find_enum_value/2, equal/4]).
+-export([provider/1, pool/1, message/3, encode/1, wire_index/1, cel_type/2]).
+-export([field/4, has_field/4, new_message/3, find_type/2, find_enum_value/2, equal/4, field_type/3]).
 
 -export_type([raw/0]).
 
@@ -82,6 +82,39 @@ field(Pool, Type, {pb, _, Index}, Name) ->
         {ok, Field} -> {ok, field_value(Pool, Field, maps:get(maps:get(number, Field), Index, []))};
         error -> error
     end.
+
+-spec field_type(cel_expr_pb_descriptor:pool(), binary(), binary()) ->
+    {ok, cel_expr_types:type()} | error.
+field_type(Pool, Type, Name) ->
+    case lookup(Pool, Type, Name) of
+        {ok, Field} -> {ok, cel_type(Field)};
+        error -> error
+    end.
+
+%% @doc A field's CEL type: a list for a repeated field, a map for a map
+%% field, and the well-known types as CEL has them; with `items', the type
+%% of a repeated field's elements.
+-spec cel_type(cel_expr_pb_descriptor:field(), items | field) -> cel_expr_types:type().
+cel_type(#{type := {map, _, _}} = Field, items) -> cel_type(Field);
+cel_type(#{cardinality := repeated} = Field, items) -> element_type(Field);
+cel_type(Field, _) -> cel_type(Field).
+
+cel_type(#{type := {map, Key, Value}}) -> {map, element_type(Key), element_type(Value)};
+cel_type(#{cardinality := repeated} = Field) -> {list, element_type(Field)};
+cel_type(Field) -> element_type(Field).
+
+element_type(#{type := {message, Type}}) ->
+    case cel_expr_decls:wkt_type(Type) of
+        {ok, T} -> T;
+        error -> {message, Type}
+    end;
+element_type(#{type := {enum, _}}) ->
+    int;
+element_type(#{type := T}) when T =:= double; T =:= float -> double;
+element_type(#{type := T}) when T =:= uint32; T =:= uint64; T =:= fixed32; T =:= fixed64 -> uint;
+element_type(#{type := T}) when T =:= bool; T =:= string; T =:= bytes -> T;
+element_type(_) ->
+    int.
 
 -spec has_field(cel_expr_pb_descriptor:pool(), binary(), raw(), binary()) -> boolean() | error.
 has_field(Pool, Type, {pb, _, Index}, Name) ->

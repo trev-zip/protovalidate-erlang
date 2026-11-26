@@ -19,3 +19,18 @@
 {skip,{<<"proto2_ext">>,'*','*'},
       <<"the proto extension library (proto.getExt) is not implemented">>}.
 
+
+{fail, {<<"type_deduction">>, <<"flexible_type_parameter_assignment">>, <<"optional_none">>},
+    <<"optional types are not implemented">>}.
+{fail, {<<"type_deduction">>, <<"flexible_type_parameter_assignment">>, <<"optional_none_2">>},
+    <<"optional types are not implemented">>}.
+{fail, {<<"type_deduction">>, <<"flexible_type_parameter_assignment">>, <<"optional_dyn_promotion">>},
+    <<"optional types are not implemented">>}.
+{fail, {<<"type_deduction">>, <<"flexible_type_parameter_assignment">>, <<"optional_dyn_promotion_2">>},
+    <<"optional types are not implemented">>}.
+{fail, {<<"type_deduction">>, <<"flexible_type_parameter_assignment">>, <<"optional_in_ternary">>},
+    <<"optional types are not implemented">>}.
+{fail, {<<"type_deduction">>, <<"wrappers">>, <<"wrapper_promotion_2">>},
+    <<"a wrapper is exactly its primitive to cel-go's checker, as here; cel-go skips this test">>}.
+{fail, {<<"type_deduction">>, <<"legacy_nullable_types">>, '*'},
+    <<"cel-go's checker deduces null for these, as here, and cel-go skips these tests">>}.

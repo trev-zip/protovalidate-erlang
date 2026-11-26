@@ -7,12 +7,12 @@
 protovalidate and CEL for Erlang, Elixir and Gleam
 
 > [!WARNING]
-> early work in progress, not yet released. `protovalidate` passes protovalidate's conformance suite; `cel_expr` passes cel-spec's conformance tests for the core language, protobuf messages and the strings extension, but has no type checker or other extension libraries yet
+> early work in progress, not yet released. `protovalidate` passes protovalidate's conformance suite; `cel_expr` passes cel-spec's conformance tests, type-checked, for the core language, protobuf messages and the strings extension, but has no other extension libraries or optional types yet
 
-| package                          | description                                                                                                                          |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| [`cel_expr`](cel_expr)           | the [Common Expression Language](https://cel.dev): parser, evaluator and standard library, with protobuf messages, usable on its own |
-| [`protovalidate`](protovalidate) | [protovalidate](https://protovalidate.com): validates protobuf messages against their `buf.validate` rules, on `cel_expr`            |
+| package                          | description                                                                                                                                        |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`cel_expr`](cel_expr)           | the [Common Expression Language](https://cel.dev): parser, type checker, evaluator and standard library, with protobuf messages, usable on its own |
+| [`protovalidate`](protovalidate) | [protovalidate](https://protovalidate.com): validates protobuf messages against their `buf.validate` rules, on `cel_expr`                          |
 
 [TrevRPC](https://trev.zip/llc/TrevRPC)'s Erlang runtime uses `protovalidate` for request validation, through an adapter that lives in TrevRPC.
 
@@ -28,7 +28,7 @@ ok = protovalidate:validate(Compiled, Encoded),
 - **runtime rules**: `protovalidate` reads the rules from message descriptors at runtime, as protovalidate-go, -java and -python do, rather than generating code. it compiles a message type's rules once, the first time it sees the type, and reuses the result for every message of that type
 - **encoded messages**: messages are read from their encoding, described by a `FileDescriptorSet`, so any protobuf library's messages can be validated: TrevRPC hands validators each request's bytes. a message's fields are indexed in one pass and decoded only when a rule reads them. violations are the maps [gpb](https://github.com/tomas-abrahamsson/gpb) decodes `buf.validate.Violation` into, which TrevRPC's runtime reads
 - **regular expressions**: `matches()` runs on OTP's `re`, with a limit on backtracking. CEL specifies RE2 syntax, so patterns `re` can't run with the same meaning (lookaround, backreferences, possessive quantifiers and the like) are refused. an opt-in [re2](https://hex.pm/packages/re2) NIF backend, for exact RE2 semantics and linear-time matching, is planned
-- **conformance**: `cel_expr` is tested against [cel-spec](https://github.com/google/cel-spec)'s conformance tests, and `protovalidate` against [protovalidate](https://github.com/bufbuild/protovalidate)'s conformance suite, with exact violation messages, which it passes but for two cases that need a CEL type checker to fail as they compile rather than as they run. the parser is also tested against cel-go's parser tests, which `cel_expr/test/cel_go_parser_cases.eterm` holds under cel-go's Apache-2.0 license. `protovalidate`'s address and URI checks are ported from protovalidate-go's, under its Apache-2.0 license
+- **conformance**: `cel_expr` is tested against [cel-spec](https://github.com/google/cel-spec)'s conformance tests, and `protovalidate` against [protovalidate](https://github.com/bufbuild/protovalidate)'s conformance suite, with exact violation messages and compilation errors told from runtime ones, which it passes. the parser is also tested against cel-go's parser tests, which `cel_expr/test/cel_go_parser_cases.eterm` holds under cel-go's Apache-2.0 license. `protovalidate`'s address and URI checks are ported from protovalidate-go's, under its Apache-2.0 license
 - **Elixir and Gleam**: both can call the Erlang API directly. thin idiomatic wrappers come later
 
 ## contributing

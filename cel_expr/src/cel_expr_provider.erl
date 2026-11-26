@@ -14,7 +14,7 @@
 %% the values they stand for.
 -module(cel_expr_provider).
 
--export([field/4, has_field/4, new_message/3, find_type/2, find_enum_value/2, equal/4]).
+-export([field/4, has_field/4, new_message/3, find_type/2, find_enum_value/2, equal/4, field_type/3]).
 
 -export_type([provider/0]).
 
@@ -42,6 +42,25 @@
 
 %% Whether two messages of the type `TypeName' are equal.
 -callback equal(State :: term(), TypeName :: binary(), A :: term(), B :: term()) -> boolean().
+
+%% The CEL type of the field `Field' of messages of the type `TypeName', for
+%% the type checker, or `error' if the type has no such field. Without it,
+%% the checker takes every field as `dyn'.
+-callback field_type(State :: term(), TypeName :: binary(), Field :: binary()) ->
+    {ok, cel_expr_types:type()} | error.
+
+-optional_callbacks([field_type/3]).
+
+%% @doc The type of a field, or `error' if the type has no such field.
+-spec field_type(provider(), binary(), binary()) -> {ok, cel_expr_types:type()} | error.
+field_type({Module, State}, Type, Field) ->
+    _ = code:ensure_loaded(Module),
+    case erlang:function_exported(Module, field_type, 3) of
+        true -> Module:field_type(State, Type, Field);
+        false -> {ok, dyn}
+    end;
+field_type(undefined, _Type, _Field) ->
+    {ok, dyn}.
 
 %% @doc A field of a message, or an error if its type has no such field.
 -spec field(provider(), binary(), term(), binary()) -> cel_expr_value:value().

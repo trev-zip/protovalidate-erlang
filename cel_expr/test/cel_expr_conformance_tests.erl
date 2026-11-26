@@ -67,8 +67,7 @@ file_cases(Path) ->
     [
         {{list_to_binary(File), text(Section, <<"name">>), text(Test, <<"name">>)}, Test}
      || {message, Section} <- cel_expr_textproto:all(<<"section">>, Parsed),
-        {message, Test} <- cel_expr_textproto:all(<<"test">>, Section),
-        not flag(Test, <<"check_only">>)
+        {message, Test} <- cel_expr_textproto:all(<<"test">>, Section)
     ].
 
 text(Message, Field) ->
@@ -111,24 +110,148 @@ run(Test) ->
         Class:Reason:Stack -> {fail, {crash, Class, Reason, hd(Stack)}}
     end.
 
+%% Runs a test: checked with its declarations (`type_env') unless it
+%% disables checking, which may be all it does (`check_only'), then
+%% evaluated with its bindings.
 run_test(Test) ->
     Parse = #{optional_syntax => true, macros => not flag(Test, <<"disable_macros">>)},
-    Env = #{
+    Env0 = #{
         parse => Parse,
         container => text(Test, <<"container">>),
         provider => provider(),
         extensions => [strings]
     },
-    Bindings = maps:from_list([
-        binding(Entry)
-     || {message, Entry} <- cel_expr_textproto:all(<<"bindings">>, Test)
-    ]),
-    Result =
-        case cel_expr:compile(text(Test, <<"expr">>), Env) of
-            {ok, Program} -> cel_expr:eval(Program, Bindings);
-            {error, Errors} -> {error, {compile, Errors}}
+    Env =
+        case flag(Test, <<"disable_check">>) of
+            true -> Env0;
+            false -> maps:merge(Env0, declarations(Test))
         end,
-    compare(matcher(Test), Result).
+    Matcher = matcher(Test),
+    case cel_expr:parse(text(Test, <<"expr">>), Parse) of
+        {error, Errors} ->
+            compare(Matcher, {error, {parse, Errors}});
+        {ok, Ast} ->
+            Checked =
+                case Env of
+                    #{variables := _} -> cel_expr:check(Ast, Env);
+                    _ -> unchecked
+                end,
+            case {Checked, flag(Test, <<"check_only">>)} of
+                {{error, Errors}, _} ->
+                    compare(Matcher, {error, {check, Errors}});
+                {_, true} ->
+                    compare_type(Matcher, Checked);
+                _ ->
+                    Bindings = maps:from_list([
+                        binding(Entry)
+                     || {message, Entry} <- cel_expr_textproto:all(<<"bindings">>, Test)
+                    ]),
+                    Program = cel_expr_eval:plan(Ast, Env),
+                    case compare(Matcher, cel_expr:eval(Program, Bindings)) of
+                        pass -> compare_type(Matcher, Checked);
+                        Fail -> Fail
+                    end
+            end
+    end.
+
+%% The variables and functions a test declares.
+declarations(Test) ->
+    Decls = [D || {message, D} <- cel_expr_textproto:all(<<"type_env">>, Test)],
+    Variables = maps:from_list([
+        {text(D, <<"name">>), type(T)}
+     || D <- Decls,
+        {message, Ident} <- [cel_expr_textproto:get(<<"ident">>, D)],
+        {message, T} <- [cel_expr_textproto:get(<<"type">>, Ident)]
+    ]),
+    Functions = lists:foldl(
+        fun({Key, Signature}, Acc) ->
+            maps:update_with(Key, fun(Ss) -> Ss ++ [Signature] end, [Signature], Acc)
+        end,
+        #{},
+        [
+            overload(text(D, <<"name">>), O)
+         || D <- Decls,
+            {message, F} <- [cel_expr_textproto:get(<<"function">>, D)],
+            {message, O} <- cel_expr_textproto:all(<<"overloads">>, F)
+        ]
+    ),
+    #{variables => Variables, function_types => Functions}.
+
+overload(Name, O) ->
+    Style =
+        case flag(O, <<"is_instance_function">>) of
+            true -> receiver;
+            false -> global
+        end,
+    Params = [type(P) || {message, P} <- cel_expr_textproto:all(<<"params">>, O)],
+    Result =
+        case cel_expr_textproto:get(<<"result_type">>, O) of
+            {message, R} -> type(R);
+            undefined -> dyn
+        end,
+    {{Name, Style}, {Params, Result}}.
+
+%% A cel.expr.Type as a type.
+type([{<<"primitive">>, {word, P}}]) ->
+    primitive(P);
+type([{<<"wrapper">>, {word, P}}]) ->
+    {wrapper, primitive(P)};
+type([{<<"well_known">>, {word, <<"ANY">>}}]) ->
+    any;
+type([{<<"well_known">>, {word, <<"TIMESTAMP">>}}]) ->
+    timestamp;
+type([{<<"well_known">>, {word, <<"DURATION">>}}]) ->
+    duration;
+type([{<<"list_type">>, {message, L}}]) ->
+    {list, sub_type(<<"elem_type">>, L)};
+type([{<<"map_type">>, {message, M}}]) ->
+    {map, sub_type(<<"key_type">>, M), sub_type(<<"value_type">>, M)};
+type([{<<"message_type">>, {string, Name}}]) ->
+    case cel_expr_decls:wkt_type(Name) of
+        {ok, T} -> T;
+        error -> {message, Name}
+    end;
+type([{<<"type_param">>, {string, Name}}]) ->
+    {param, Name};
+type([{<<"type">>, {message, []}}]) ->
+    type;
+type([{<<"type">>, {message, T}}]) ->
+    {type, type(T)};
+type([{<<"null">>, _}]) ->
+    null_type;
+type([{<<"dyn">>, _}]) ->
+    dyn;
+type([{<<"error">>, _}]) ->
+    error;
+type([{<<"abstract_type">>, {message, A}}]) ->
+    {opaque, text(A, <<"name">>), [
+        type(P)
+     || {message, P} <- cel_expr_textproto:all(<<"parameter_types">>, A)
+    ]};
+type(Other) ->
+    throw({unsupported, {type, Other}}).
+
+sub_type(Field, Message) ->
+    {message, T} = cel_expr_textproto:get(Field, Message),
+    type(T).
+
+primitive(<<"BOOL">>) -> bool;
+primitive(<<"INT64">>) -> int;
+primitive(<<"UINT64">>) -> uint;
+primitive(<<"DOUBLE">>) -> double;
+primitive(<<"STRING">>) -> string;
+primitive(<<"BYTES">>) -> bytes.
+
+%% A typed result's deduced type against the checker's.
+compare_type({typed, _Value, Expected}, {ok, #{output := Actual}}) ->
+    case Expected =:= Actual of
+        true -> pass;
+        false -> {fail, {expected_type, Expected, got_type, Actual}}
+    end;
+compare_type({typed, _Value, _Expected}, unchecked) ->
+    {fail, typed_result_unchecked};
+compare_type(_Matcher, _Checked) ->
+    pass.
 
 binding(Entry) ->
     {string, Name} = cel_expr_textproto:get(<<"key">>, Entry),
@@ -156,17 +279,24 @@ matcher(Test) ->
     of
         [] -> {value, true};
         [{<<"value">>, {message, V}}] -> {value, value(V)};
-        [{<<"typed_result">>, {message, R}}] -> typed(R);
+        [{<<"typed_result">>, {message, R}}] -> typed(R, Test);
         [{Error, _}] when Error =:= <<"eval_error">>; Error =:= <<"any_eval_errors">> -> error;
         [{Unknown, _}] -> throw({unsupported, binary_to_atom(Unknown)})
     end.
 
-typed(Result) ->
-    case cel_expr_textproto:get(<<"result">>, Result) of
-        {message, V} -> {value, value(V)};
-        undefined -> throw({unsupported, typed_result_without_value})
-    end.
+%% A typed result: its value, if the test evaluates, and its type.
+typed(Result, Test) ->
+    {message, Type} = cel_expr_textproto:get(<<"deduced_type">>, Result),
+    Value =
+        case {cel_expr_textproto:get(<<"result">>, Result), flag(Test, <<"check_only">>)} of
+            {{message, V}, _} -> value(V);
+            {undefined, true} -> undefined;
+            {undefined, false} -> throw({unsupported, typed_result_without_value})
+        end,
+    {typed, Value, type(Type)}.
 
+compare({typed, Value, _Type}, Result) ->
+    compare({value, Value}, Result);
 compare(error, {error, _}) ->
     pass;
 compare(error, {ok, Value}) ->

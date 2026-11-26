@@ -472,6 +472,8 @@ to_int(A) when is_binary(A) ->
         {ok, N} -> cel_expr_value:int(N);
         error -> cel_expr_value:error(<<"invalid int: '", A/binary, "'">>)
     end;
+to_int({duration, D}) ->
+    D;
 to_int({timestamp, T}) ->
     cel_expr_time:floor_div(T, 1000000000);
 to_int(A) ->

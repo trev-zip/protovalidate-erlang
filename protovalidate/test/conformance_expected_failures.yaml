@@ -1,6 +1,0 @@
-# protovalidate conformance cases that fail with --strict_error: an expression that reads a field
-# its message does not have, or calls a function on the wrong type, fails as it is evaluated rather
-# than as it is compiled, as cel_expr has no type checker yet.
-custom_rules:
-  - compilation/missing_field
-  - compilation/incorrect_type
