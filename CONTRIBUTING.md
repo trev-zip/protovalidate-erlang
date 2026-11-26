@@ -17,6 +17,17 @@ ln -s .envrc.project .envrc
 direnv allow
 ```
 
+### test
+
+each package is a rebar3 project. `protovalidate` takes `cel_expr` from `_checkouts`, which links to `../cel_expr`
+
+```sh
+cd cel_expr # or protovalidate
+rebar3 eunit
+rebar3 xref
+rebar3 dialyzer
+```
+
 ### format
 
 ```sh

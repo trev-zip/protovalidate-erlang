@@ -8,3 +8,8 @@ includes = ["*.nix"]
 command = "oxfmt"
 options = ["--write"]
 includes = ["*.json", "*.jsonc", "*.yaml", "*.toml", "*.md"]
+
+[formatter.erlfmt]
+command = "erlfmt"
+options = ["--write"]
+includes = ["*.erl", "*.hrl", "*.app.src", "rebar.config"]

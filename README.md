@@ -6,6 +6,24 @@
 
 protovalidate and CEL for Erlang, Elixir and Gleam
 
+> [!WARNING]
+> very early work in progress: neither package does anything yet
+
+| package                          | description                                                                                                                |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| [`cel_expr`](cel_expr)           | the [Common Expression Language](https://cel.dev): parser, type checker, evaluator and standard library, usable on its own |
+| [`protovalidate`](protovalidate) | [protovalidate](https://protovalidate.com): validates protobuf messages against their `buf.validate` rules, on `cel_expr`  |
+
+[TrevRPC](https://trev.zip/llc/TrevRPC)'s Erlang runtime uses `protovalidate` for request validation, through an adapter that lives in TrevRPC.
+
+## design
+
+- **runtime rules**: `protovalidate` reads the rules from message descriptors at runtime, as protovalidate-go, -java and -python do, rather than generating code. it compiles a message type's rules once, the first time it sees the type, and reuses the result for every message of that type
+- **gpb maps**: messages are the maps [gpb](https://github.com/tomas-abrahamsson/gpb) decodes into, which TrevRPC's generated code uses, and violations are the maps gpb decodes `buf.validate.Violation` into
+- **regular expressions**: `matches()` runs on OTP's `re` by default. CEL specifies RE2 syntax, so patterns `re` can't run with the same meaning are refused when they compile. an application can opt in to the [re2](https://hex.pm/packages/re2) NIF instead, for exact RE2 semantics and linear-time matching
+- **conformance**: `cel_expr` is tested against [cel-spec](https://github.com/google/cel-spec)'s conformance tests, and `protovalidate` against [protovalidate](https://github.com/bufbuild/protovalidate)'s conformance suite
+- **Elixir and Gleam**: both can call the Erlang API directly. thin idiomatic wrappers come later
+
 ## contributing
 
 see [CONTRIBUTING.md](CONTRIBUTING.md) for requirements and getting started

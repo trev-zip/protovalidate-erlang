@@ -11,3 +11,16 @@
 - Commits created by agents must include an `Assisted-by: [tool name] ([primary model name and version])` Git commit trailer.
 - Branch names created by agents must follow [Conventional Branch 1.0.0](https://conventionalbranch.org/v1.0.0/).
 - In pull request descriptions and commit messages, put a closing keyword (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved`) right before an issue reference only when the change should close that issue, and a reopening keyword (`reopen`, `reopens`, `reopened`) only when it should reopen it. Forgejo, Gitea and GitHub act on a closing keyword on merge wherever it appears, even in a negated sentence such as "this does not close #123", and Forgejo and Gitea act on a reopening keyword the same way. Refer to an issue that stays as it is as "Refs #123" or "#123 stays open".
+
+## Project Snapshot
+
+protovalidate and CEL for Erlang, with Elixir and Gleam on top later. It is a VERY EARLY WIP.
+
+- `cel_expr/` is the CEL implementation (Hex `cel_expr`; `cel` is taken by an unrelated Gleam package). It is meant to be used on its own, so it must not depend on protovalidate.
+- `protovalidate/` is protovalidate on `cel_expr`, which it takes from `_checkouts` locally and in its Nix build.
+- Rules are read from descriptors at runtime, compiled once per message type and reused. No code generation.
+- Messages are gpb maps; violations are the maps gpb decodes `buf.validate.Violation` into, which TrevRPC's `trevrpc_violations` reads and writes.
+- gpb represents NaN and infinities as the atoms `nan`, `infinity` and `'-infinity'`, and Erlang integers never overflow: CEL's double and int64/uint64 semantics must be implemented explicitly.
+- Regular expressions use OTP's `re` by default and refuse patterns it cannot run with RE2's meaning; the `re2` NIF is opt-in.
+- The TrevRPC adapter lives in the TrevRPC repository, not here.
+- Follow the Erlang conventions of TrevRPC's `trevrpc-erlang/`: OTP 29, `warnings_as_errors`, specs on exported functions, eunit, xref and dialyzer, erlfmt.

@@ -1,0 +1,12 @@
+{application, protovalidate, [
+    {description, "protovalidate: protobuf message validation with CEL rules"},
+    {vsn, "0.1.0"},
+    {registered, []},
+    {applications, [kernel, stdlib, cel_expr]},
+    {env, []},
+    {modules, []},
+    {licenses, ["MIT"]},
+    {links, [
+        {"Source", "https://trev.zip/llc/protovalidate-erlang/src/branch/main/protovalidate"}
+    ]}
+]}.

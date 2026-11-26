@@ -1,0 +1,10 @@
+{application, cel_expr, [
+    {description, "Common Expression Language (CEL) for Erlang, Elixir and Gleam"},
+    {vsn, "0.1.0"},
+    {registered, []},
+    {applications, [kernel, stdlib]},
+    {env, []},
+    {modules, []},
+    {licenses, ["MIT"]},
+    {links, [{"Source", "https://trev.zip/llc/protovalidate-erlang/src/branch/main/cel_expr"}]}
+]}.

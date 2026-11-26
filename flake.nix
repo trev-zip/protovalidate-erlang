@@ -34,6 +34,12 @@
           default = pkgs.mkShell {
             shellHook = pkgs.trev.shellhook.ref;
             packages = with pkgs; [
+              # erlang
+              beamMinimal29Packages.erlang
+              beamMinimal29Packages.rebar3
+              erlfmt
+              erlang-language-platform
+
               vscode-json-languageserver # json
               yaml-language-server # yaml
               tombi # toml
@@ -75,70 +81,87 @@
           };
         };
 
+        # nix build [#...]
+        packages = {
+          cel_expr = pkgs.callPackage ./cel_expr { };
+          protovalidate = pkgs.callPackage ./protovalidate {
+            inherit (self.packages.${system}) cel_expr;
+          };
+        };
+
         # nix fmt
         formatter = pkgs.treefmt.withConfig {
           configFile = ./treefmt.toml;
           runtimeInputs = with pkgs; [
+            erlfmt
             nixfmt
             oxfmt
           ];
         };
 
         # nix flake check
-        checks = pkgs.trev.libs.mkChecks {
+        checks =
+          let
+            # A directory's checks.nix, whose checks are named after the group: lint in the
+            # cel_expr group is cel_expr-lint.
+            callChecks = path: pkgs.trev.libs.callChecks path { inherit self; };
+          in
+          pkgs.trev.libs.mkChecks {
+            cel_expr = callChecks ./cel_expr;
+            protovalidate = callChecks ./protovalidate;
 
-          nix = {
-            root = ./.;
-            filter = file: file.hasExt "nix";
-            packages = with pkgs; [
-              nixfmt
-            ];
-            script = ''
-              nixfmt --check "$file"
-            '';
-          };
+            nix = {
+              root = ./.;
+              filter = file: file.hasExt "nix";
+              packages = with pkgs; [
+                nixfmt
+              ];
+              script = ''
+                nixfmt --check "$file"
+              '';
+            };
 
-          actions-fj = {
-            root = ./.forgejo/workflows;
-            filter = file: file.hasExt "yaml";
-            packages = with pkgs; [
-              forgejo-runner
-              zizmor
-            ];
-            script = ''
-              forgejo-runner validate --workflow --path "$file"
-              zizmor --offline "$file"
-            '';
-          };
+            actions-fj = {
+              root = ./.forgejo/workflows;
+              filter = file: file.hasExt "yaml";
+              packages = with pkgs; [
+                forgejo-runner
+                zizmor
+              ];
+              script = ''
+                forgejo-runner validate --workflow --path "$file"
+                zizmor --offline "$file"
+              '';
+            };
 
-          renovate-fj = {
-            root = ./.forgejo;
-            files = ./.forgejo/renovate.jsonc;
-            packages = with pkgs; [
-              trev.renovate
-            ];
-            script = ''
-              renovate-config-validator renovate.jsonc
-            '';
-          };
+            renovate-fj = {
+              root = ./.forgejo;
+              files = ./.forgejo/renovate.jsonc;
+              packages = with pkgs; [
+                trev.renovate
+              ];
+              script = ''
+                renovate-config-validator renovate.jsonc
+              '';
+            };
 
-          config = {
-            root = ./.;
-            filter =
-              file:
-              file.hasExt "json"
-              || file.hasExt "jsonc"
-              || file.hasExt "yaml"
-              || file.hasExt "toml"
-              || file.hasExt "md";
-            packages = with pkgs; [
-              oxfmt
-            ];
-            script = ''
-              oxfmt --check
-            '';
+            config = {
+              root = ./.;
+              filter =
+                file:
+                file.hasExt "json"
+                || file.hasExt "jsonc"
+                || file.hasExt "yaml"
+                || file.hasExt "toml"
+                || file.hasExt "md";
+              packages = with pkgs; [
+                oxfmt
+              ];
+              script = ''
+                oxfmt --check
+              '';
+            };
           };
-        };
       }
     );
 }
