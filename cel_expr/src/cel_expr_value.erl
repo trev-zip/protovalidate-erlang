@@ -15,6 +15,7 @@
 %% | `google.protobuf.Duration' | `{duration, Nanos}' |
 %% | `type' | `{type, Name}' |
 %% | a message | `{message, TypeName, Raw}', read by a {@link cel_expr_provider} |
+%% | `optional_type' (the optional extension) | `{optional, Value}', or `optional_none' |
 -module(cel_expr_value).
 
 -export([
@@ -52,7 +53,9 @@
     | {timestamp, integer()}
     | {duration, integer()}
     | {type, binary()}
-    | {message, binary(), term()}.
+    | {message, binary(), term()}
+    | {optional, value()}
+    | optional_none.
 
 -define(INT64_MIN, -16#8000000000000000).
 -define(INT64_MAX, 16#7FFFFFFFFFFFFFFF).
@@ -75,7 +78,9 @@ type_name(Map) when is_map(Map) -> <<"map">>;
 type_name({timestamp, _}) -> <<"google.protobuf.Timestamp">>;
 type_name({duration, _}) -> <<"google.protobuf.Duration">>;
 type_name({type, _}) -> <<"type">>;
-type_name({message, Name, _}) -> Name.
+type_name({message, Name, _}) -> Name;
+type_name({optional, _}) -> <<"optional_type">>;
+type_name(optional_none) -> <<"optional_type">>.
 
 %% @doc A value's type, as a value.
 -spec type(value()) -> {type, binary()}.
@@ -110,6 +115,8 @@ equal(A, B, Provider) when is_map(A), is_map(B) ->
         );
 equal({message, Type, A}, {message, Type, B}, Provider) ->
     cel_expr_provider:equal(Provider, Type, A, B);
+equal({optional, A}, {optional, B}, Provider) ->
+    equal(A, B, Provider);
 equal(A, B, _Provider) ->
     case is_number_value(A) andalso is_number_value(B) of
         true -> compare_numbers(A, B) =:= eq;

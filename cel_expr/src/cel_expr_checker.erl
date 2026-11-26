@@ -50,6 +50,7 @@ check(#{expr := Expr, source_info := SourceInfo}, Env) ->
     Overloads =
         cel_expr_decls:standard() ++
             lists:append([cel_expr_decls:strings() || lists:member(strings, Extensions)]) ++
+            lists:append([cel_expr_decls:optional() || lists:member(optional, Extensions)]) ++
             maps:get(functions, Env, []),
     Functions = lists:foldl(
         fun({Name, _, _, _} = O, Acc) ->
@@ -106,7 +107,7 @@ visit({select, Id, Operand, Field, TestOnly} = Expr, C0) ->
         {ok, Type} ->
             set(Id, Type, C0);
         error ->
-            {Type, C1} = select_field(Id, Operand, Field, C0),
+            {Type, C1} = select_field(Id, Operand, Field, false, C0),
             Result =
                 case TestOnly of
                     true -> bool;
@@ -114,19 +115,23 @@ visit({select, Id, Operand, Field, TestOnly} = Expr, C0) ->
                 end,
             set(Id, Result, C1)
     end;
+visit({call, Id, undefined, <<"_?._">>, [Operand, {const, _, {string, Field}}]}, C0) ->
+    {Type, C1} = select_field(Id, Operand, Field, true, C0),
+    set(Id, cel_expr_types:substitute(C1#c.mapping, Type, false), C1);
 visit({call, Id, _, <<"_?._">>, _}, C) ->
     set(Id, error, error_at(Id, <<"unsupported optional field selection">>, C));
 visit({call, Id, Target, Name, Args}, C0) ->
     C1 = lists:foldl(fun visit/2, C0, Args),
     call(Id, Target, Name, Args, C1);
-visit({list, Id, Elements, _Optional}, C0) ->
+visit({list, Id, Elements, Optional}, C0) ->
     {ElemType, C1} = lists:foldl(
-        fun(E, {Prev, C}) ->
+        fun({I, E}, {Prev, C}) ->
             C2 = visit(E, C),
-            join(Prev, type_of(E, C2), C2)
+            {Type, C3} = optional_entry(lists:member(I, Optional), E, C2),
+            join(Prev, Type, C3)
         end,
         {none, C0},
-        Elements
+        lists:enumerate(0, Elements)
     ),
     case ElemType of
         none ->
@@ -137,12 +142,13 @@ visit({list, Id, Elements, _Optional}, C0) ->
     end;
 visit({map, Id, Entries}, C0) ->
     {KeyType, ValueType, C1} = lists:foldl(
-        fun({_, K, V, _}, {PrevK, PrevV, C}) ->
+        fun({_, K, V, Opt}, {PrevK, PrevV, C}) ->
             C2 = visit(K, C),
             {KT, C3} = join(PrevK, type_of(K, C2), C2),
             C4 = visit(V, C3),
-            {VT, C5} = join(PrevV, type_of(V, C4), C4),
-            {KT, VT, C5}
+            {ValueType, C5} = optional_entry(Opt, V, C4),
+            {VT, C6} = join(PrevV, ValueType, C5),
+            {KT, VT, C6}
         end,
         {none, none, C0},
         Entries
@@ -283,9 +289,20 @@ join(Parts) -> iolist_to_binary(lists:join(<<".">>, Parts)).
 
 %%% Fields
 
-select_field(Id, Operand, Field, C0) ->
+%% A field's type, as an optional when the selection is optional or the
+%% operand is one: selections on optionals are optional too.
+select_field(Id, Operand, Field, Optional, C0) ->
     C1 = visit(Operand, C0),
-    OperandType = cel_expr_types:substitute(C1#c.mapping, type_of(Operand, C1), false),
+    {OperandType, IsOptional} = unwrap_optional(
+        cel_expr_types:substitute(C1#c.mapping, type_of(Operand, C1), false)
+    ),
+    {Type, C2} = field_of(Id, OperandType, Field, C1),
+    case Optional orelse IsOptional of
+        true -> {optional(Type), C2};
+        false -> {Type, C2}
+    end.
+
+field_of(Id, OperandType, Field, C1) ->
     case OperandType of
         {map, _, V} ->
             {V, C1};
@@ -354,10 +371,10 @@ wkt_field_type(<<"google.protobuf.", Name/binary>> = Type, Field) ->
 wkt_field_type(_Type, _Field) ->
     not_wkt.
 
-struct_field(TypeName, {FieldId, Field, Value, _Optional}, C0) ->
+struct_field(TypeName, {FieldId, Field, Value, Optional}, C0) ->
     C1 = visit(Value, C0),
-    {FieldType, C2} = field_type(FieldId, TypeName, Field, C1),
-    ValueType = type_of(Value, C2),
+    {FieldType, C2a} = field_type(FieldId, TypeName, Field, C1),
+    {ValueType, C2} = optional_entry(Optional, Value, C2a),
     case cel_expr_types:is_assignable(C2#c.mapping, FieldType, ValueType) of
         {true, M} ->
             C2#c{mapping = M};
@@ -372,6 +389,28 @@ struct_field(TypeName, {FieldId, Field, Value, _Optional}, C0) ->
                 <<"'">>
             ],
             error_at(FieldId, Message, C2)
+    end.
+
+%%% Optionals
+
+optional(T) -> {opaque, <<"optional_type">>, [T]}.
+
+unwrap_optional({opaque, <<"optional_type">>, [T]}) -> {T, true};
+unwrap_optional(T) -> {T, false}.
+
+%% The type of a literal's entry: an optional entry's value must be an
+%% optional, whose value's type it is.
+optional_entry(false, Expr, C) ->
+    {type_of(Expr, C), C};
+optional_entry(true, Expr, C) ->
+    case unwrap_optional(type_of(Expr, C)) of
+        {T, true} ->
+            {T, C};
+        {T, false} ->
+            case cel_expr_types:is_dyn(T) of
+                true -> {T, C};
+                false -> {T, mismatch(cel_expr_ast:id(Expr), optional(T), T, C)}
+            end
     end.
 
 %%% Calls

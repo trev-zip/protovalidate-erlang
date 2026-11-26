@@ -7,7 +7,7 @@
 protovalidate and CEL for Erlang, Elixir and Gleam
 
 > [!WARNING]
-> early work in progress, not yet released. `protovalidate` passes protovalidate's conformance suite; `cel_expr` passes cel-spec's conformance tests, type-checked, for the core language, protobuf messages and the strings extension, but has no other extension libraries or optional types yet
+> early work in progress, not yet released. `protovalidate` passes protovalidate's conformance suite; `cel_expr` passes cel-spec's conformance tests, type-checked, for the core language, protobuf messages, optional types and the strings extension, but has no other extension libraries yet
 
 | package                          | description                                                                                                                                        |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |

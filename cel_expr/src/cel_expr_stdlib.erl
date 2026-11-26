@@ -48,6 +48,7 @@ defines(Name, global) ->
         <<"_>=_">>,
         <<"@in">>,
         <<"_[_]">>,
+        <<"_[?_]">>,
         <<"size">>,
         <<"matches">>,
         <<"int">>,
@@ -118,6 +119,12 @@ call(<<"@in">>, global, [A, List], #{provider := P}) when is_list(List) ->
     lists:any(fun(E) -> cel_expr_value:equal(A, E, P) end, List);
 call(<<"@in">>, global, [A, Map], _Ctx) when is_map(Map) ->
     map_find(A, Map) =/= error;
+call(<<"_[_]">>, global, [{optional, _} = Optional, Index], _Ctx) ->
+    optional_index(Optional, Index);
+call(<<"_[_]">>, global, [optional_none, _Index], _Ctx) ->
+    optional_none;
+call(<<"_[?_]">>, global, [Target, Index], _Ctx) ->
+    optional_index(Target, Index);
 call(<<"_[_]">>, global, [List, Index], _Ctx) when is_list(List) ->
     list_index(List, Index);
 call(<<"_[_]">>, global, [Map, Key], _Ctx) when is_map(Map) ->
@@ -337,6 +344,26 @@ list_index(List, Index) ->
         true -> lists:nth(I + 1, List);
         false -> cel_expr_value:error(<<"index out of range: ", (integer_to_binary(I))/binary>>)
     end.
+
+%% `a[?i]': `a[i]' if `a' has the index (or key) `i', as an optional; on an
+%% optional too.
+optional_index(optional_none, _Index) ->
+    optional_none;
+optional_index({optional, Target}, Index) ->
+    optional_index(Target, Index);
+optional_index(List, Index) when is_list(List) ->
+    try list_index(List, Index) of
+        Value -> {optional, Value}
+    catch
+        throw:{cel_expr_error, <<"index out of range: ", _/binary>>} -> optional_none
+    end;
+optional_index(Map, Key) when is_map(Map) ->
+    case map_find(Key, Map) of
+        {ok, Value} -> {optional, Value};
+        error -> optional_none
+    end;
+optional_index(Target, Index) ->
+    no_overload(<<"_[?_]">>, [Target, Index]).
 
 %% The value of a key in a map, comparing numbers by value whatever their
 %% types.

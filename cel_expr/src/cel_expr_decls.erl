@@ -1,14 +1,14 @@
-% @doc The declarations the type checker knows without being told: the
-% standard functions' overloads, as cel-go declares them, the strings
-% extension's, and the identifiers of the built-in types.
+%% @doc The declarations the type checker knows without being told: the
+%% standard functions' overloads, as cel-go declares them, the strings
+%% extension's, and the identifiers of the built-in types.
 -module(cel_expr_decls).
 
--export([standard/0, strings/0, type_ident/1, wkt_type/1]).
+-export([standard/0, strings/0, optional/0, type_ident/1, wkt_type/1]).
 
 -export_type([overload/0]).
 
-% A function's overload: its name, call style, argument types (a
-% receiver's first) and result type.
+%% A function's overload: its name, call style, argument types (a
+%% receiver's first) and result type.
 -type overload() :: {
     binary(), cel_expr_stdlib:style(), [cel_expr_types:type()], cel_expr_types:type()
 }.
@@ -16,7 +16,7 @@
 -define(A, {param, <<"A">>}).
 -define(B, {param, <<"B">>}).
 
-% @doc The standard functions' overloads.
+%% @doc The standard functions' overloads.
 -spec standard() -> [overload()].
 standard() ->
     [
@@ -184,7 +184,7 @@ standard() ->
         {<<"getMilliseconds">>, receiver, [duration], int}
     ].
 
-% @doc The strings extension's overloads.
+%% @doc The strings extension's overloads.
 -spec strings() -> [overload()].
 strings() ->
     [
@@ -209,8 +209,36 @@ strings() ->
         {<<"strings.quote">>, global, [string], string}
     ].
 
-% @doc The type a built-in type's identifier names, such as `int' or
-% `google.protobuf.Timestamp'.
+-define(K, {param, <<"K">>}).
+-define(V, {param, <<"V">>}).
+-define(OPT(T), {opaque, <<"optional_type">>, [T]}).
+
+%% @doc The optional extension's overloads.
+-spec optional() -> [overload()].
+optional() ->
+    [
+        {<<"optional.of">>, global, [?V], ?OPT(?V)},
+        {<<"optional.ofNonZeroValue">>, global, [?V], ?OPT(?V)},
+        {<<"optional.none">>, global, [], ?OPT(?V)},
+        {<<"value">>, receiver, [?OPT(?V)], ?V},
+        {<<"hasValue">>, receiver, [?OPT(?V)], bool},
+        {<<"hasValue">>, receiver, [?OPT(?V), ?V], bool},
+        {<<"or">>, receiver, [?OPT(?V), ?OPT(?V)], ?OPT(?V)},
+        {<<"orValue">>, receiver, [?OPT(?V), ?V], ?V},
+        {<<"_[?_]">>, global, [{list, ?V}, int], ?OPT(?V)},
+        {<<"_[?_]">>, global, [?OPT({list, ?V}), int], ?OPT(?V)},
+        {<<"_[?_]">>, global, [{map, ?K, ?V}, ?K], ?OPT(?V)},
+        {<<"_[?_]">>, global, [?OPT({map, ?K, ?V}), ?K], ?OPT(?V)},
+        {<<"_[_]">>, global, [?OPT({list, ?V}), int], ?OPT(?V)},
+        {<<"_[_]">>, global, [?OPT({map, ?K, ?V}), ?K], ?OPT(?V)},
+        {<<"last">>, receiver, [{list, ?V}], ?OPT(?V)},
+        {<<"first">>, receiver, [{list, ?V}], ?OPT(?V)},
+        {<<"optional.unwrap">>, global, [{list, ?OPT(?V)}], {list, ?V}},
+        {<<"unwrapOpt">>, receiver, [{list, ?OPT(?V)}], {list, ?V}}
+    ].
+
+%% @doc The type a built-in type's identifier names, such as `int' or
+%% `google.protobuf.Timestamp'.
 -spec type_ident(binary()) -> {ok, cel_expr_types:type()} | error.
 type_ident(<<"bool">>) -> {ok, bool};
 type_ident(<<"bytes">>) -> {ok, bytes};
@@ -223,9 +251,10 @@ type_ident(<<"type">>) -> {ok, type};
 type_ident(<<"list">>) -> {ok, {list, ?A}};
 type_ident(<<"map">>) -> {ok, {map, ?A, ?B}};
 type_ident(<<"dyn">>) -> {ok, dyn};
+type_ident(<<"optional_type">>) -> {ok, ?OPT(dyn)};
 type_ident(Name) -> wkt_type(Name).
 
-% @doc The CEL type of a well-known protobuf message type.
+%% @doc The CEL type of a well-known protobuf message type.
 -spec wkt_type(binary()) -> {ok, cel_expr_types:type()} | error.
 wkt_type(<<"google.protobuf.Timestamp">>) -> {ok, timestamp};
 wkt_type(<<"google.protobuf.Duration">>) -> {ok, duration};

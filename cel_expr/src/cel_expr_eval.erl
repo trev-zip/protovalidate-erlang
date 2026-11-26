@@ -26,7 +26,7 @@
 
 %% `container' is the protobuf package or message names are resolved in,
 %% `provider' reads messages, `extensions' adds extension libraries
-%% (`strings'), `functions' adds or replaces functions, and `constants'
+%% (`strings', `optional'), `functions' adds or replaces functions, and `constants'
 %% binds variables whose values are known when the expression is planned,
 %% which planning folds into it.
 -type env() :: #{
@@ -37,7 +37,7 @@
     functions => #{{binary(), cel_expr_stdlib:style()} => function_impl()}
 }.
 
--type extension() :: strings.
+-type extension() :: strings | optional.
 
 %% Variables by name, or a function that finds them. A variable whose value
 %% is `{error, Message}' fails the expressions that use it.
@@ -60,30 +60,37 @@
     constants :: #{binary() => cel_expr_value:value()},
     provider :: cel_expr_provider:provider(),
     functions :: #{{binary(), cel_expr_stdlib:style()} => function_impl()},
-    ctx :: cel_expr_stdlib:context()
+    ctx :: cel_expr_stdlib:context(),
+    %% Whether the optional extension's `or' and `orValue' are lazy.
+    optional :: boolean()
 }).
 
 %% @doc Plans an expression.
 -spec plan(cel_expr_ast:ast(), env()) -> program().
 plan(#{expr := Expr}, Options) ->
     Provider = maps:get(provider, Options, undefined),
+    Extensions = maps:get(extensions, Options, []),
     Env = #env{
         container = maps:get(container, Options, <<>>),
         constants = maps:get(constants, Options, #{}),
         provider = Provider,
         functions = maps:merge(
             lists:foldl(
-                fun(Extension, Acc) -> maps:merge(Acc, extension_functions(Extension)) end,
+                fun(Extension, Acc) ->
+                    maps:merge(Acc, extension_functions(Extension, Provider))
+                end,
                 #{},
-                maps:get(extensions, Options, [])
+                Extensions
             ),
             maps:get(functions, Options, #{})
         ),
-        ctx = #{provider => Provider}
+        ctx = #{provider => Provider},
+        optional = lists:member(optional, Extensions)
     },
     p(Expr, #{}, Env).
 
-extension_functions(strings) -> cel_expr_ext_strings:functions().
+extension_functions(strings, _Provider) -> cel_expr_ext_strings:functions();
+extension_functions(optional, Provider) -> cel_expr_ext_optional:functions(Provider).
 
 %% @doc Evaluates a planned expression.
 -spec eval(program(), activation()) -> {ok, cel_expr_value:value()} | {error, binary()}.
@@ -142,6 +149,13 @@ p({call, _, undefined, <<"@not_strictly_false">>, [A]}, Scope, Env) ->
             _ -> true
         end
     end};
+p({call, _, undefined, <<"_?._">>, [Operand, {const, _, {string, Field}}]}, Scope, Env) ->
+    Provider = Env#env.provider,
+    unary(p(Operand, Scope, Env), fun(Value) -> optional_select(Value, Field, Provider) end, true);
+p({call, _, Target, Name, [Arg]}, Scope, #env{optional = true} = Env) when
+    Target =/= undefined, (Name =:= <<"or">> orelse Name =:= <<"orValue">>)
+->
+    optional_or(Name, p(Target, Scope, Env), p(Arg, Scope, Env));
 p({call, _, Target, Name, Args}, Scope, Env) ->
     case namespaced_function(Target, Name, Scope, Env) of
         {ok, FullName} ->
@@ -153,26 +167,31 @@ p({call, _, Target, Name, Args}, Scope, Env) ->
     end;
 p({list, _, Elements, []}, Scope, Env) ->
     all([p(E, Scope, Env) || E <- Elements], fun(Values) -> Values end);
-p({list, _, _Elements, _Optional}, _Scope, _Env) ->
-    failing(err(<<"optional list elements are not supported">>));
+p({list, _, Elements, Optional}, Scope, Env) ->
+    Flags = [lists:member(I, Optional) || I <- lists:seq(0, length(Elements) - 1)],
+    all([p(E, Scope, Env) || E <- Elements], fun(Values) ->
+        [V || {Opt, Value} <- lists:zip(Flags, Values), {ok, V} <- [optional_entry(Opt, Value)]]
+    end);
 p({map, _, Entries}, Scope, Env) ->
-    Plans = lists:append([[p(K, Scope, Env), p(V, Scope, Env)] || {_, K, V, false} <- Entries]),
-    case length(Plans) =:= 2 * length(Entries) of
-        true -> all(Plans, fun new_map/1);
-        false -> failing(err(<<"optional map entries are not supported">>))
-    end;
+    Flags = [Opt || {_, _, _, Opt} <- Entries],
+    Plans = lists:append([[p(K, Scope, Env), p(V, Scope, Env)] || {_, K, V, _} <- Entries]),
+    all(Plans, fun(KeysAndValues) -> new_map(present_pairs(Flags, KeysAndValues)) end);
 p({struct, _, Name, Fields}, Scope, Env) ->
     Names = [F || {_, F, _, _} <- Fields],
-    Plans = [p(V, Scope, Env) || {_, _, V, false} <- Fields],
-    case {length(Plans) =:= length(Fields), message_type(Name, Env)} of
-        {false, _} ->
-            failing(err(<<"optional message fields are not supported">>));
-        {true, {ok, Type}} ->
+    Flags = [Opt || {_, _, _, Opt} <- Fields],
+    Plans = [p(V, Scope, Env) || {_, _, V, _} <- Fields],
+    case message_type(Name, Env) of
+        {ok, Type} ->
             Provider = Env#env.provider,
             all(Plans, fun(Values) ->
-                new_message(Type, lists:zip(Names, Values), Provider)
+                Present = [
+                    {N, V}
+                 || {N, Opt, Value} <- lists:zip3(Names, Flags, Values),
+                    {ok, V} <- [optional_entry(Opt, Value)]
+                ],
+                new_message(Type, Present, Provider)
             end);
-        {true, error} ->
+        error ->
             failing(err(<<"unknown type: ", Name/binary>>))
     end;
 p({comprehension, _, C}, Scope, Env) ->
@@ -307,6 +326,7 @@ builtin_type(Name) ->
         <<"map">>,
         <<"null_type">>,
         <<"type">>,
+        <<"optional_type">>,
         <<"google.protobuf.Timestamp">>,
         <<"google.protobuf.Duration">>
     ]).
@@ -333,6 +353,11 @@ select(Plan, Field, Env) ->
     Provider = Env#env.provider,
     unary(Plan, fun(Value) -> select_field(Value, Field, Provider) end, true).
 
+%% Selections on an optional are optional too.
+select_field({optional, _} = Optional, Field, Provider) ->
+    optional_select(Optional, Field, Provider);
+select_field(optional_none, _Field, _Provider) ->
+    optional_none;
 select_field(Map, Field, _Provider) when is_map(Map) ->
     case maps:find(Field, Map) of
         {ok, Value} -> Value;
@@ -344,6 +369,10 @@ select_field(Value, Field, _Provider) ->
     Type = cel_expr_value:type_name(Value),
     throw(err(<<"type '", Type/binary, "' has no field '", Field/binary, "'">>)).
 
+has(optional_none, _Field, _Provider) ->
+    false;
+has({optional, Value}, Field, Provider) ->
+    has(Value, Field, Provider);
 has(Map, Field, _Provider) when is_map(Map) ->
     is_map_key(Field, Map);
 has({message, Type, Raw}, Field, Provider) ->
@@ -351,6 +380,81 @@ has({message, Type, Raw}, Field, Provider) ->
 has(Value, Field, _Provider) ->
     Type = cel_expr_value:type_name(Value),
     throw(err(<<"type '", Type/binary, "' has no field '", Field/binary, "'">>)).
+
+%%% Optionals
+
+%% `a.?f': `a.f' if `a' has the field (or key) `f', as an optional.
+optional_select(optional_none, _Field, _Provider) ->
+    optional_none;
+optional_select({optional, Value}, Field, Provider) ->
+    optional_select(Value, Field, Provider);
+optional_select(Map, Field, _Provider) when is_map(Map) ->
+    case maps:find(Field, Map) of
+        {ok, Value} -> {optional, Value};
+        error -> optional_none
+    end;
+optional_select({message, Type, Raw} = Message, Field, Provider) ->
+    case cel_expr_provider:has_field(Provider, Type, Raw, Field) of
+        true -> {optional, select_field(Message, Field, Provider)};
+        false -> optional_none
+    end;
+optional_select(Value, Field, _Provider) ->
+    Type = cel_expr_value:type_name(Value),
+    throw(err(<<"type '", Type/binary, "' has no field '", Field/binary, "'">>)).
+
+%% An entry of a literal: kept if it is not optional, or is an optional
+%% with a value, which it is then.
+optional_entry(false, Value) ->
+    {ok, Value};
+optional_entry(true, {optional, Value}) ->
+    {ok, Value};
+optional_entry(true, optional_none) ->
+    skip;
+optional_entry(true, Value) ->
+    throw(err(<<"optional entry of type ", (cel_expr_value:type_name(Value))/binary>>)).
+
+present_pairs([], []) ->
+    [];
+present_pairs([Opt | Flags], [K, V | Rest]) ->
+    case optional_entry(Opt, V) of
+        {ok, Value} -> [K, Value | present_pairs(Flags, Rest)];
+        skip -> present_pairs(Flags, Rest)
+    end.
+
+%% `o.or(p)' and `o.orValue(v)', which evaluate their argument only when
+%% `o' has no value.
+optional_or(Name, Target, Arg) ->
+    {dyn, fun(Act) ->
+        case {run(Target, Act), Name} of
+            {{optional, _} = Optional, <<"or">>} ->
+                Optional;
+            {{optional, Value}, <<"orValue">>} ->
+                Value;
+            {optional_none, <<"or">>} ->
+                optional_result(run(Arg, Act));
+            {optional_none, <<"orValue">>} ->
+                run(Arg, Act);
+            {Other, _} ->
+                throw(
+                    err(
+                        <<"no such overload: ", Name/binary, "(",
+                            (cel_expr_value:type_name(Other))/binary, ")">>
+                    )
+                )
+        end
+    end}.
+
+optional_result({optional, _} = Optional) ->
+    Optional;
+optional_result(optional_none) ->
+    optional_none;
+optional_result(Other) ->
+    throw(
+        err(
+            <<"no such overload: or(optional_type, ", (cel_expr_value:type_name(Other))/binary,
+                ")">>
+        )
+    ).
 
 %%% Logic
 

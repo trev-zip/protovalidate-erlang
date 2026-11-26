@@ -28,6 +28,11 @@
 %%
 %% Without declarations, names and functions are resolved as the
 %% expression is evaluated.
+%%
+%% Extension libraries are opt-in: `extensions => [strings, optional]' adds
+%% the strings extension ({@link cel_expr_ext_strings}) and optional types
+%% ({@link cel_expr_ext_optional}), which bring their syntax (`a.?b',
+%% `a[?b]', `[?x]', `{?k: v}') with them.
 -module(cel_expr).
 
 -export([parse/1, parse/2, format_error/2, check/2, compile/1, compile/2, eval/2, error/1]).
@@ -90,7 +95,13 @@ compile(Source) ->
 %% @doc Compiles the CEL expression `Source' for evaluation in `Env'.
 -spec compile(unicode:chardata(), env()) -> {ok, program()} | {error, [parse_error()]}.
 compile(Source, Env) ->
-    case parse(Source, maps:get(parse, Env, #{})) of
+    %% The optional extension comes with its syntax.
+    ParseOptions =
+        case lists:member(optional, maps:get(extensions, Env, [])) of
+            true -> maps:merge(#{optional_syntax => true}, maps:get(parse, Env, #{}));
+            false -> maps:get(parse, Env, #{})
+        end,
+    case parse(Source, ParseOptions) of
         {ok, Ast} when is_map_key(variables, Env) ->
             case check(Ast, Env) of
                 {ok, _} -> {ok, cel_expr_eval:plan(Ast, Env)};

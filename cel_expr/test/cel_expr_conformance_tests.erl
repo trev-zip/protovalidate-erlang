@@ -119,7 +119,7 @@ run_test(Test) ->
         parse => Parse,
         container => text(Test, <<"container">>),
         provider => provider(),
-        extensions => [strings]
+        extensions => [strings, optional]
     },
     Env =
         case flag(Test, <<"disable_check">>) of

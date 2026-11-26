@@ -601,6 +601,12 @@ global_call(Id, <<"has">>, [Arg], #st{macros = true} = S) ->
 global_call(Id, Function, Args, S) ->
     {{call, Id, undefined, Function, Args}, S}.
 
+receiver_call(
+    Id, Function, Target, [_, _] = Args, #st{macros = true, optional_syntax = true} = S
+) when
+    Function =:= <<"optMap">>; Function =:= <<"optFlatMap">>
+->
+    optional_map(Function, Id, Target, Args, S);
 receiver_call(Id, Function, Target, Args, #st{macros = true} = S) ->
     case comprehension_macro(Function, length(Args)) of
         undefined ->
@@ -646,6 +652,70 @@ expand(Kind, Id, Target, [VarExpr | _] = Args, #st{accu = Accu} = S0) ->
                 end,
             {Call, report(position(VarExpr, S0), Message, S0)}
     end.
+
+%% `o.optMap(v, e)' and `o.optFlatMap(v, e)', with optional syntax, as
+%% cel-go's optional library (version 4) expands them: if `o' has a value,
+%% `e' with `v' bound to it, as an optional (`optMap') or as it is
+%% (`optFlatMap'), else `optional.none()'. A comprehension that never loops
+%% binds `v', and `@target' when `o' is not an identifier, so that it is
+%% evaluated once.
+optional_map(Function, Id, Target, [VarExpr, Expr] = Args, S0) ->
+    case VarExpr of
+        {ident, VarId, Var} ->
+            Off = maps:get(Id, S0#st.positions),
+            S1 = forget(VarId, S0),
+            {TargetIdent, S2} =
+                case Target of
+                    {ident, _, _} -> {Target, S1};
+                    _ -> node(Off, fun(I) -> {ident, I, <<"@target">>} end, S1)
+                end,
+            {HasValue, S3} = node(
+                Off, fun(I) -> {call, I, TargetIdent, <<"hasValue">>, []} end, S2
+            ),
+            {Copy, S4} = copy_ident(TargetIdent, Off, S3),
+            {Value, S5} = node(Off, fun(I) -> {call, I, Copy, <<"value">>, []} end, S4),
+            {Bound, S6} = bind(Var, Value, Expr, Off, S5),
+            {Present, S7} =
+                case Function of
+                    <<"optMap">> ->
+                        node(
+                            Off, fun(I) -> {call, I, undefined, <<"optional.of">>, [Bound]} end, S6
+                        );
+                    <<"optFlatMap">> ->
+                        {Bound, S6}
+                end,
+            {None, S8} = node(Off, fun(I) -> {call, I, undefined, <<"optional.none">>, []} end, S7),
+            {Result, S9} = node(
+                Off, fun(I) -> {call, I, undefined, <<"_?_:_">>, [HasValue, Present, None]} end, S8
+            ),
+            case Target of
+                {ident, _, _} -> {Result, S9};
+                _ -> bind(<<"@target">>, Target, Result, Off, S9)
+            end;
+        _ ->
+            Message = <<Function/binary, "() variable name must be a simple identifier">>,
+            {{call, Id, Target, Function, Args}, report(position(VarExpr, S0), Message, S0)}
+    end.
+
+copy_ident({ident, _, Name}, Off, S) ->
+    node(Off, fun(I) -> {ident, I, Name} end, S).
+
+%% `Body' with `Var' bound to `Value': a comprehension over an empty list
+%% whose accumulator is `Var'.
+bind(Var, Value, Body, Off, S0) ->
+    {Range, S1} = node(Off, fun(I) -> {list, I, [], []} end, S0),
+    {Cond, S2} = node(Off, fun(I) -> {const, I, false} end, S1),
+    {Step, S3} = node(Off, fun(I) -> {ident, I, Var} end, S2),
+    Comprehension = #{
+        iter_var => <<"#unused">>,
+        iter_range => Range,
+        accu_var => Var,
+        accu_init => Value,
+        loop_condition => Cond,
+        loop_step => Step,
+        result => Body
+    },
+    node(Off, fun(I) -> {comprehension, I, Comprehension} end, S3).
 
 macro_name(all) -> <<"all">>;
 macro_name(exists) -> <<"exists">>;
