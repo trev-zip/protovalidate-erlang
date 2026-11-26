@@ -23,6 +23,11 @@
       url = "github:google/cel-spec";
       flake = false;
     };
+    # protovalidate's rules and conformance tests, which protovalidate runs
+    protovalidate = {
+      url = "github:bufbuild/protovalidate";
+      flake = false;
+    };
   };
 
   outputs =
@@ -30,6 +35,7 @@
       self,
       trevpkgs,
       cel-spec,
+      protovalidate,
       ...
     }:
     trevpkgs.libs.mkFlake (
@@ -43,6 +49,8 @@
             env = {
               CEL_SPEC = "${cel-spec}";
               CEL_SPEC_DESCRIPTORS = "${self.packages.${system}.cel_expr.celSpecDescriptors}";
+              # protovalidate/test/proto/generate.sh reads buf/validate/validate.proto from here
+              PROTOVALIDATE = "${protovalidate}";
             };
             packages = with pkgs; [
               # erlang
@@ -99,6 +107,9 @@
         # nix build [#...]
         packages = {
           cel_expr = pkgs.callPackage ./cel_expr { celSpec = cel-spec; };
+          protovalidate-conformance = pkgs.callPackage ./protovalidate/conformance.nix {
+            protovalidateSrc = protovalidate;
+          };
           protovalidate = pkgs.callPackage ./protovalidate {
             inherit (self.packages.${system}) cel_expr;
           };
@@ -124,7 +135,10 @@
           in
           pkgs.trev.libs.mkChecks {
             cel_expr = callChecks ./cel_expr;
-            protovalidate = callChecks ./protovalidate;
+            protovalidate = pkgs.trev.libs.callChecks ./protovalidate {
+              inherit self;
+              protovalidateSrc = protovalidate;
+            };
 
             nix = {
               root = ./.;
