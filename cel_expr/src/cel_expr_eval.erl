@@ -1,0 +1,532 @@
+%% @doc The CEL evaluator: plans a parsed expression once, as nested
+%% closures, then evaluates the plan against activations.
+%%
+%% Planning resolves what does not depend on the activation: comprehension
+%% variables, the candidates a qualified name may refer to in the
+%% container, types and enum values, functions, and regular expressions
+%% with constant patterns. Calls of standard functions whose arguments are
+%% all constant are evaluated while planning, unless they fail, so that
+%% their errors still happen only if evaluation reaches them.
+%%
+%% Errors are thrown as `{cel_expr_error, Message}' and caught where CEL
+%% absorbs them: `false && error' is `false', `true || error' is `true',
+%% and `@not_strictly_false(error)', the loop condition of `all' and
+%% `exists', is `true'.
+-module(cel_expr_eval).
+
+-export([plan/2, eval/2]).
+
+-export_type([env/0, program/0, activation/0, function_impl/0]).
+
+%% Implementations of functions by name and call style, called with the
+%% arguments' values (a receiver first). A function returns a value, fails
+%% with {@link cel_expr:error/1}, or has no clause for the arguments, which
+%% is a "no such overload" error.
+-type function_impl() :: fun(([cel_expr_value:value()]) -> cel_expr_value:value()).
+
+%% `container' is the protobuf package or message names are resolved in,
+%% `provider' reads messages, and `functions' adds or replaces functions.
+-type env() :: #{
+    container => binary(),
+    provider => cel_expr_provider:provider(),
+    functions => #{{binary(), cel_expr_stdlib:style()} => function_impl()}
+}.
+
+%% Variables by name, or a function that finds them. A variable whose value
+%% is `{error, Message}' fails the expressions that use it.
+-type activation() ::
+    #{binary() => cel_expr_value:value() | {error, binary()}}
+    | fun((binary()) -> {ok, cel_expr_value:value() | {error, binary()}} | error).
+
+-opaque program() :: plan().
+
+-type plan() :: {const, cel_expr_value:value()} | {dyn, fun((act()) -> cel_expr_value:value())}.
+
+%% Comprehension variables, and the activation.
+-type act() :: {#{binary() => cel_expr_value:value()}, activation()}.
+
+%% Plans that only fail, as they are meant to.
+-dialyzer({nowarn_function, [failing/1, unknown_function/2]}).
+
+-record(env, {
+    container :: binary(),
+    provider :: cel_expr_provider:provider(),
+    functions :: #{{binary(), cel_expr_stdlib:style()} => function_impl()},
+    ctx :: cel_expr_stdlib:context()
+}).
+
+%% @doc Plans an expression.
+-spec plan(cel_expr_ast:ast(), env()) -> program().
+plan(#{expr := Expr}, Options) ->
+    Provider = maps:get(provider, Options, undefined),
+    Env = #env{
+        container = maps:get(container, Options, <<>>),
+        provider = Provider,
+        functions = maps:get(functions, Options, #{}),
+        ctx = #{provider => Provider}
+    },
+    p(Expr, #{}, Env).
+
+%% @doc Evaluates a planned expression.
+-spec eval(program(), activation()) -> {ok, cel_expr_value:value()} | {error, binary()}.
+eval(Program, Activation) ->
+    try
+        {ok, run(Program, {#{}, Activation})}
+    catch
+        throw:{cel_expr_error, Message} -> {error, Message}
+    end.
+
+run({const, Value}, _Act) -> Value;
+run({dyn, Fun}, Act) -> Fun(Act).
+
+%% Runs a plan, catching its error.
+try_run(Plan, Act) ->
+    try
+        run(Plan, Act)
+    catch
+        throw:{cel_expr_error, _} = Error -> {'$error', Error}
+    end.
+
+%% A plan that fails with the error that planning ran into.
+failing(Error) ->
+    {dyn, fun(_) -> throw(Error) end}.
+
+%%% Planning
+
+p({const, _, Constant}, _Scope, _Env) ->
+    {const, constant(Constant)};
+p({ident, _, Name}, Scope, Env) ->
+    case is_map_key(Name, Scope) of
+        true -> {dyn, fun({Vars, _}) -> local(Name, Vars) end};
+        false -> qualified(Name, [], Env)
+    end;
+p({select, _, Operand, Field, false} = Expr, Scope, Env) ->
+    case qualified_name(Expr, Scope) of
+        {ok, Name, Parts} ->
+            qualified(Name, Parts, Env);
+        error ->
+            select(p(Operand, Scope, Env), Field, Env)
+    end;
+p({select, _, Operand, Field, true}, Scope, Env) ->
+    Provider = Env#env.provider,
+    unary(p(Operand, Scope, Env), fun(Value) -> has(Value, Field, Provider) end, false);
+p({call, _, undefined, <<"_&&_">>, [L, R]}, Scope, Env) ->
+    logic(false, p(L, Scope, Env), p(R, Scope, Env));
+p({call, _, undefined, <<"_||_">>, [L, R]}, Scope, Env) ->
+    logic(true, p(L, Scope, Env), p(R, Scope, Env));
+p({call, _, undefined, <<"_?_:_">>, [C, T, F]}, Scope, Env) ->
+    conditional(p(C, Scope, Env), p(T, Scope, Env), p(F, Scope, Env));
+p({call, _, undefined, <<"@not_strictly_false">>, [A]}, Scope, Env) ->
+    Plan = p(A, Scope, Env),
+    {dyn, fun(Act) ->
+        case try_run(Plan, Act) of
+            false -> false;
+            _ -> true
+        end
+    end};
+p({call, _, Target, Name, Args}, Scope, Env) ->
+    case namespaced_function(Target, Name, Scope, Env) of
+        {ok, FullName} ->
+            call(FullName, global, [p(A, Scope, Env) || A <- Args], Env);
+        error when Target =:= undefined ->
+            call(Name, global, [p(A, Scope, Env) || A <- Args], Env);
+        error ->
+            call(Name, receiver, [p(A, Scope, Env) || A <- [Target | Args]], Env)
+    end;
+p({list, _, Elements, []}, Scope, Env) ->
+    all([p(E, Scope, Env) || E <- Elements], fun(Values) -> Values end);
+p({list, _, _Elements, _Optional}, _Scope, _Env) ->
+    failing(err(<<"optional list elements are not supported">>));
+p({map, _, Entries}, Scope, Env) ->
+    Plans = lists:append([[p(K, Scope, Env), p(V, Scope, Env)] || {_, K, V, false} <- Entries]),
+    case length(Plans) =:= 2 * length(Entries) of
+        true -> all(Plans, fun new_map/1);
+        false -> failing(err(<<"optional map entries are not supported">>))
+    end;
+p({struct, _, Name, Fields}, Scope, Env) ->
+    Names = [F || {_, F, _, _} <- Fields],
+    Plans = [p(V, Scope, Env) || {_, _, V, false} <- Fields],
+    case {length(Plans) =:= length(Fields), message_type(Name, Env)} of
+        {false, _} ->
+            failing(err(<<"optional message fields are not supported">>));
+        {true, {ok, Type}} ->
+            Provider = Env#env.provider,
+            all(Plans, fun(Values) ->
+                new_message(Type, lists:zip(Names, Values), Provider)
+            end);
+        {true, error} ->
+            failing(err(<<"unknown type: ", Name/binary>>))
+    end;
+p({comprehension, _, C}, Scope, Env) ->
+    comprehension(C, Scope, Env).
+
+constant({int, I}) -> I;
+constant({uint, U}) -> {uint, U};
+constant({double, D}) -> D;
+constant({string, S}) -> S;
+constant({bytes, B}) -> {bytes, B};
+constant(Atom) -> Atom.
+
+err(Message) ->
+    {cel_expr_error, Message}.
+
+%% A comprehension variable: an accumulator may hold an error, which an
+%% `&&' or `||' in the next step may still absorb.
+local(Name, Vars) ->
+    case map_get(Name, Vars) of
+        {'$error', Error} -> throw(Error);
+        Value -> Value
+    end.
+
+%% A plan applying `Fun' to one operand, folded when the operand is
+%% constant and `Fold' allows it.
+unary({const, Value}, Fun, true) ->
+    fold(fun() -> Fun(Value) end);
+unary(Plan, Fun, _Fold) ->
+    {dyn, fun(Act) -> Fun(run(Plan, Act)) end}.
+
+%% A plan applying `Fun' to the values of `Plans', folded when they are
+%% all constant.
+all(Plans, Fun) ->
+    case lists:all(fun(P) -> element(1, P) =:= const end, Plans) of
+        true -> fold(fun() -> Fun([V || {const, V} <- Plans]) end);
+        false -> {dyn, fun(Act) -> Fun([run(P, Act) || P <- Plans]) end}
+    end.
+
+fold(Fun) ->
+    try
+        {const, Fun()}
+    catch
+        throw:{cel_expr_error, _} = Error -> failing(Error)
+    end.
+
+%%% Names
+
+%% A select chain of identifiers as a qualified name, unless it starts with
+%% a comprehension variable: its parts, and the full name.
+qualified_name(Expr, Scope) ->
+    case parts(Expr, Scope, []) of
+        {ok, [First | Rest]} -> {ok, First, Rest};
+        error -> error
+    end.
+
+parts({ident, _, Name}, Scope, Acc) ->
+    case is_map_key(Name, Scope) of
+        true -> error;
+        false -> {ok, [Name | Acc]}
+    end;
+parts({select, _, Operand, Field, false}, Scope, Acc) ->
+    parts(Operand, Scope, [Field | Acc]);
+parts(_, _Scope, _Acc) ->
+    error.
+
+%% The name `First.Rest...': the longest prefix that names a variable, a
+%% type or an enum value in the container, with the rest selecting fields.
+qualified(First, Rest, Env) ->
+    Absolute = binary:first(First) =:= $.,
+    Parts = [string:trim(First, leading, ".") | Rest],
+    Candidates = [
+        {Name, Selects, static(Name, Env)}
+     || N <- lists:seq(length(Parts), 1, -1),
+        {Prefix, Selects} <- [lists:split(N, Parts)],
+        Name <- candidates(join(Prefix), Absolute, Env#env.container)
+    ],
+    FullName = join(Parts),
+    {dyn, fun({_, Activation}) -> resolve(Candidates, Activation, FullName, Env) end}.
+
+resolve([], _Activation, FullName, _Env) ->
+    throw(err(<<"no such attribute: ", FullName/binary>>));
+resolve([{Name, Selects, Static} | Rest], Activation, FullName, Env) ->
+    case lookup(Name, Activation) of
+        {ok, {error, Message}} when is_binary(Message) ->
+            throw(err(Message));
+        {ok, Value} ->
+            select_all(Value, Selects, Env);
+        error ->
+            case Static of
+                {ok, Value} -> select_all(Value, Selects, Env);
+                error -> resolve(Rest, Activation, FullName, Env)
+            end
+    end.
+
+lookup(Name, Activation) when is_map(Activation) -> maps:find(Name, Activation);
+lookup(Name, Activation) when is_function(Activation, 1) -> Activation(Name).
+
+select_all(Value, Selects, Env) ->
+    lists:foldl(fun(Field, V) -> select_field(V, Field, Env#env.provider) end, Value, Selects).
+
+%% What a name refers to regardless of the activation: a type or an enum
+%% value.
+static(Name, #env{provider = Provider}) ->
+    case builtin_type(Name) of
+        true ->
+            {ok, {type, Name}};
+        false ->
+            case cel_expr_provider:find_enum_value(Provider, Name) of
+                {ok, Number} ->
+                    {ok, Number};
+                error ->
+                    case cel_expr_provider:find_type(Provider, Name) of
+                        true -> {ok, {type, Name}};
+                        false -> error
+                    end
+            end
+    end.
+
+builtin_type(Name) ->
+    lists:member(Name, [
+        <<"bool">>,
+        <<"int">>,
+        <<"uint">>,
+        <<"double">>,
+        <<"string">>,
+        <<"bytes">>,
+        <<"list">>,
+        <<"map">>,
+        <<"null_type">>,
+        <<"type">>,
+        <<"google.protobuf.Timestamp">>,
+        <<"google.protobuf.Duration">>
+    ]).
+
+%% The full names `Name' may stand for in `Container', most specific
+%% first: in `a.b', `x' is `a.b.x', `a.x' or `x'.
+candidates(Name, true, _Container) ->
+    [Name];
+candidates(Name, false, <<>>) ->
+    [Name];
+candidates(Name, false, Container) ->
+    Scopes = binary:split(Container, <<".">>, [global]),
+    [
+        join(lists:sublist(Scopes, N) ++ [Name])
+     || N <- lists:seq(length(Scopes), 1, -1)
+    ] ++ [Name].
+
+join(Parts) ->
+    iolist_to_binary(lists:join(<<".">>, Parts)).
+
+%%% Fields
+
+select(Plan, Field, Env) ->
+    Provider = Env#env.provider,
+    unary(Plan, fun(Value) -> select_field(Value, Field, Provider) end, true).
+
+select_field(Map, Field, _Provider) when is_map(Map) ->
+    case maps:find(Field, Map) of
+        {ok, Value} -> Value;
+        error -> throw(err(<<"no such key: ", Field/binary>>))
+    end;
+select_field({message, Type, Raw}, Field, Provider) ->
+    cel_expr_provider:field(Provider, Type, Raw, Field);
+select_field(Value, Field, _Provider) ->
+    Type = cel_expr_value:type_name(Value),
+    throw(err(<<"type '", Type/binary, "' has no field '", Field/binary, "'">>)).
+
+has(Map, Field, _Provider) when is_map(Map) ->
+    is_map_key(Field, Map);
+has({message, Type, Raw}, Field, Provider) ->
+    cel_expr_provider:has_field(Provider, Type, Raw, Field);
+has(Value, Field, _Provider) ->
+    Type = cel_expr_value:type_name(Value),
+    throw(err(<<"type '", Type/binary, "' has no field '", Field/binary, "'">>)).
+
+%%% Logic
+
+%% `&&' (`Absorbing' false) or `||' (true): the absorbing value wins over
+%% errors on either side.
+logic(Absorbing, L, R) ->
+    {dyn, fun(Act) ->
+        case try_run(L, Act) of
+            Absorbing ->
+                Absorbing;
+            Left ->
+                case try_run(R, Act) of
+                    Absorbing -> Absorbing;
+                    Right when is_boolean(Left), is_boolean(Right) -> Right;
+                    Right -> throw(logic_error(Left, Right))
+                end
+        end
+    end}.
+
+logic_error({'$error', Error}, _Right) -> Error;
+logic_error(Left, _Right) when not is_boolean(Left) -> err(no_overload_message(Left));
+logic_error(_Left, {'$error', Error}) -> Error;
+logic_error(_Left, Right) -> err(no_overload_message(Right)).
+
+no_overload_message(Value) ->
+    <<"no such overload: logical operator on ", (cel_expr_value:type_name(Value))/binary>>.
+
+conditional(C, T, F) ->
+    {dyn, fun(Act) ->
+        case run(C, Act) of
+            true ->
+                run(T, Act);
+            false ->
+                run(F, Act);
+            Other ->
+                throw(
+                    err(<<"no such overload: _?_:_ on ", (cel_expr_value:type_name(Other))/binary>>)
+                )
+        end
+    end}.
+
+%%% Calls
+
+%% A receiver call on a qualified name that, with the function's name,
+%% names a global function: `math.greatest(1, 2)'.
+namespaced_function(undefined, _Name, _Scope, _Env) ->
+    error;
+namespaced_function(Target, Name, Scope, Env) ->
+    case qualified_name(Target, Scope) of
+        {ok, First, Rest} ->
+            FullName = join([First | Rest] ++ [Name]),
+            case function(FullName, global, Env) of
+                undefined -> error;
+                _ -> {ok, FullName}
+            end;
+        error ->
+            error
+    end.
+
+call(<<"matches">> = Name, Style, [S, {const, Pattern}], Env) when is_binary(Pattern) ->
+    %% The pattern compiles once.
+    case fold(fun() -> cel_expr_stdlib:regex(Pattern, #{}) end) of
+        {const, Regex} -> call(Name, Style, [S, {const, Regex}], Env);
+        Failing -> Failing
+    end;
+call(Name, Style, Args, Env) ->
+    case function(Name, Style, Env) of
+        {stdlib, Ctx} ->
+            all(Args, fun(Values) -> cel_expr_stdlib:call(Name, Style, Values, Ctx) end);
+        {custom, Fun} ->
+            {dyn, fun(Act) -> custom(Name, Fun, [run(A, Act) || A <- Args]) end};
+        undefined ->
+            unknown_function(Name, Args)
+    end.
+
+%% A call of a function that is not defined, which fails once its
+%% arguments are evaluated without error.
+unknown_function(Name, Args) ->
+    {dyn, fun(Act) ->
+        _ = [run(A, Act) || A <- Args],
+        throw(err(<<"unknown function: ", Name/binary>>))
+    end}.
+
+function(Name, Style, #env{functions = Functions, ctx = Ctx}) ->
+    case maps:find({Name, Style}, Functions) of
+        {ok, Fun} ->
+            {custom, Fun};
+        error ->
+            case cel_expr_stdlib:defines(Name, Style) of
+                true -> {stdlib, Ctx};
+                false -> undefined
+            end
+    end.
+
+%% Calls a custom function, for which a missing clause is a missing
+%% overload.
+custom(Name, Fun, Args) ->
+    try
+        Fun(Args)
+    catch
+        error:function_clause:Stack ->
+            {module, Module} = erlang:fun_info(Fun, module),
+            {name, Function} = erlang:fun_info(Fun, name),
+            case Stack of
+                [{Module, Function, _, _} | _] ->
+                    Types = lists:join(<<", ">>, [cel_expr_value:type_name(A) || A <- Args]),
+                    throw(err(iolist_to_binary([<<"no such overload: ">>, Name, $(, Types, $)])));
+                _ ->
+                    erlang:raise(error, function_clause, Stack)
+            end
+    end.
+
+%%% Literals
+
+new_map(KeysAndValues) ->
+    new_map(KeysAndValues, #{}).
+
+new_map([], Map) ->
+    Map;
+new_map([K, V | Rest], Map) ->
+    case is_key(K) of
+        false ->
+            throw(err(<<"unsupported map key type: ", (cel_expr_value:type_name(K))/binary>>));
+        true ->
+            case lists:any(fun(Existing) -> same_key(K, Existing) end, maps:keys(Map)) of
+                true -> throw(err(<<"repeated map key">>));
+                false -> new_map(Rest, Map#{K => V})
+            end
+    end.
+
+is_key({uint, _}) -> true;
+is_key(K) -> is_integer(K) orelse is_binary(K) orelse is_boolean(K).
+
+same_key({uint, N}, M) -> N =:= M;
+same_key(N, {uint, M}) -> N =:= M;
+same_key(A, B) -> A =:= B.
+
+%% The type a message literal's name refers to in the container.
+message_type(Name, #env{container = Container, provider = Provider}) ->
+    Absolute = binary:first(Name) =:= $.,
+    Candidates = candidates(string:trim(Name, leading, "."), Absolute, Container),
+    case
+        [
+            C
+         || C <- Candidates,
+            cel_expr_wkt:is_wkt(C) orelse cel_expr_provider:find_type(Provider, C)
+        ]
+    of
+        [Type | _] -> {ok, Type};
+        [] -> error
+    end.
+
+new_message(Type, Fields, Provider) ->
+    case cel_expr_wkt:is_wkt(Type) of
+        true -> cel_expr_wkt:new(Type, Fields);
+        false -> cel_expr_provider:new_message(Provider, Type, Fields)
+    end.
+
+%%% Comprehensions
+
+comprehension(C, Scope, Env) ->
+    #{iter_var := Iter, accu_var := Accu} = C,
+    Iter2 = maps:get(iter_var2, C, undefined),
+    Range = p(maps:get(iter_range, C), Scope, Env),
+    Init = p(maps:get(accu_init, C), Scope, Env),
+    LoopScope = maps:from_keys([Iter, Accu | [Iter2 || Iter2 =/= undefined]], true),
+    Inner = maps:merge(Scope, LoopScope),
+    Cond = p(maps:get(loop_condition, C), Inner, Env),
+    Step = p(maps:get(loop_step, C), Inner, Env),
+    Result = p(maps:get(result, C), maps:merge(Scope, #{Accu => true}), Env),
+    {dyn, fun({Vars, Activation} = Act) ->
+        Items = items(run(Range, Act), Iter2 =/= undefined),
+        Bind =
+            case Iter2 of
+                undefined -> fun(Item, V) -> V#{Iter => Item} end;
+                _ -> fun({K, Item}, V) -> V#{Iter => K, Iter2 => Item} end
+            end,
+        Final = loop(Items, run(Init, Act), Vars, Activation, Bind, Accu, Cond, Step),
+        run(Result, {Vars#{Accu => Final}, Activation})
+    end}.
+
+loop([], AccuValue, _Vars, _Activation, _Bind, _Accu, _Cond, _Step) ->
+    AccuValue;
+loop([Item | Items], AccuValue, Vars, Activation, Bind, Accu, Cond, Step) ->
+    Act = {(Bind(Item, Vars))#{Accu => AccuValue}, Activation},
+    case run(Cond, Act) of
+        false ->
+            AccuValue;
+        true ->
+            loop(Items, try_run(Step, Act), Vars, Activation, Bind, Accu, Cond, Step);
+        Other ->
+            throw(err(<<"loop condition is a ", (cel_expr_value:type_name(Other))/binary>>))
+    end.
+
+%% What a comprehension iterates over: a list's elements, or a map's keys,
+%% with their indices or values for two variables.
+items(List, false) when is_list(List) -> List;
+items(List, true) when is_list(List) -> lists:enumerate(0, List);
+items(Map, false) when is_map(Map) -> maps:keys(Map);
+items(Map, true) when is_map(Map) -> maps:to_list(Map);
+items(Other, _) -> throw(err(<<"cannot iterate over ", (cel_expr_value:type_name(Other))/binary>>)).

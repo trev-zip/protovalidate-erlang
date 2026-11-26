@@ -23,4 +23,6 @@ protovalidate and CEL for Erlang, with Elixir and Gleam on top later. It is a VE
 - gpb represents NaN and infinities as the atoms `nan`, `infinity` and `'-infinity'`, and Erlang integers never overflow: CEL's double and int64/uint64 semantics must be implemented explicitly.
 - Regular expressions use OTP's `re` by default and refuse patterns it cannot run with RE2's meaning; the `re2` NIF is opt-in.
 - The TrevRPC adapter lives in the TrevRPC repository, not here.
+- CEL values are plain Erlang terms (see `cel_expr_value`): ints are integers, uints `{uint, N}`, doubles floats or `nan`/`infinity`/`'-infinity'`, strings binaries, bytes `{bytes, B}`, messages `{message, Type, Raw}` read through a `cel_expr_provider`. Evaluation errors are thrown as `{cel_expr_error, Message}` and caught where CEL absorbs them.
+- `cel_expr/test/cel_expr_conformance_failures.eterm` must stay accurate: listed tests must fail, others must pass.
 - Follow the Erlang conventions of TrevRPC's `trevrpc-erlang/`: OTP 29, `warnings_as_errors`, specs on exported functions, eunit, xref and dialyzer, erlfmt.

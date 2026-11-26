@@ -3,20 +3,40 @@
 %% expressions, with the standard library and the extensions protovalidate
 %% uses.
 %%
-%% Only parsing is implemented so far:
+%% An expression is compiled once and evaluated against activations, the
+%% values of its variables (see {@link cel_expr_value} for how CEL values
+%% are represented):
 %%
 %% ```
-%% {ok, Ast} = cel_expr:parse(<<"size(name) > 0 && name.startsWith('a')">>),
-%% {error, [Error]} = cel_expr:parse(<<"a +">>),
-%% io:format("~ts~n", [cel_expr:format_error(<<"a +">>, Error)]).
+%% {ok, Program} = cel_expr:compile(<<"size(name) > 0 && name.startsWith('a')">>),
+%% {ok, true} = cel_expr:eval(Program, #{<<"name">> => <<"abc">>}),
+%% {error, <<"no such attribute: name">>} = cel_expr:eval(Program, #{}).
 %% '''
+%%
+%% There is no type checker yet: names and functions are resolved as the
+%% expression is evaluated.
 -module(cel_expr).
 
--export([parse/1, parse/2, format_error/2]).
+-export([parse/1, parse/2, format_error/2, compile/1, compile/2, eval/2, error/1]).
 
--export_type([parse_options/0, parse_error/0]).
+-export_type([parse_options/0, parse_error/0, env/0, program/0, activation/0]).
+
+-compile({no_auto_import, [error/1, error/2]}).
 
 -type parse_options() :: cel_expr_parser:options().
+
+%% How an expression is parsed (see {@link cel_expr_parser}) and evaluated
+%% (see {@link cel_expr_eval}).
+-type env() :: #{
+    parse => parse_options(),
+    container => binary(),
+    provider => cel_expr_provider:provider(),
+    functions => #{{binary(), global | receiver} => cel_expr_eval:function_impl()}
+}.
+
+-type program() :: cel_expr_eval:program().
+
+-type activation() :: cel_expr_eval:activation().
 
 -type parse_error() :: cel_expr_parser:error().
 
@@ -40,6 +60,31 @@ parse(Source, Options) ->
         Binary when is_binary(Binary) -> cel_expr_parser:parse(Binary, Options);
         _ -> {error, [#{message => <<"invalid UTF-8">>, location => none}]}
     end.
+
+%% @equiv compile(Source, #{})
+-spec compile(unicode:chardata()) -> {ok, program()} | {error, [parse_error()]}.
+compile(Source) ->
+    compile(Source, #{}).
+
+%% @doc Compiles the CEL expression `Source' for evaluation in `Env'.
+-spec compile(unicode:chardata(), env()) -> {ok, program()} | {error, [parse_error()]}.
+compile(Source, Env) ->
+    case parse(Source, maps:get(parse, Env, #{})) of
+        {ok, Ast} -> {ok, cel_expr_eval:plan(Ast, Env)};
+        {error, _} = Error -> Error
+    end.
+
+%% @doc Evaluates a compiled expression with the variables of
+%% `Activation'.
+-spec eval(program(), activation()) -> {ok, cel_expr_value:value()} | {error, binary()}.
+eval(Program, Activation) ->
+    cel_expr_eval:eval(Program, Activation).
+
+%% @doc Fails the evaluation of an expression with `Message', from a custom
+%% function.
+-spec error(unicode:chardata()) -> no_return().
+error(Message) ->
+    cel_expr_value:error(unicode:characters_to_binary(Message)).
 
 %% @doc An error of the expression `Source' as cel-go displays it: its
 %% location and message, and the line it is on with a caret below the

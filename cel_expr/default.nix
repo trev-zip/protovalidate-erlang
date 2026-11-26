@@ -2,6 +2,10 @@
 {
   lib,
   beamMinimal29Packages,
+  # cel-spec, whose conformance tests the checks run
+  celSpec,
+  # time zones for the tests, as systems keep them in /usr/share/zoneinfo
+  tzdata,
 }:
 let
   inherit (beamMinimal29Packages) buildRebar3;
@@ -25,6 +29,8 @@ buildRebar3 {
   checkPhase = ''
     runHook preCheck
     export HOME=$(mktemp -d)
+    export CEL_SPEC=${celSpec}
+    export TZDIR=${tzdata}/share/zoneinfo
     rebar3 eunit
     rebar3 xref
     rebar3 dialyzer

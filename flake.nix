@@ -18,12 +18,18 @@
       inputs.systems.follows = "systems";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # cel-spec's conformance tests, which cel_expr runs
+    cel-spec = {
+      url = "github:google/cel-spec";
+      flake = false;
+    };
   };
 
   outputs =
     {
       self,
       trevpkgs,
+      cel-spec,
       ...
     }:
     trevpkgs.libs.mkFlake (
@@ -33,6 +39,8 @@
         devShells = {
           default = pkgs.mkShell {
             shellHook = pkgs.trev.shellhook.ref;
+            # cel_expr's conformance tests read cel-spec from here
+            env.CEL_SPEC = "${cel-spec}";
             packages = with pkgs; [
               # erlang
               beamMinimal29Packages.erlang
@@ -83,7 +91,7 @@
 
         # nix build [#...]
         packages = {
-          cel_expr = pkgs.callPackage ./cel_expr { };
+          cel_expr = pkgs.callPackage ./cel_expr { celSpec = cel-spec; };
           protovalidate = pkgs.callPackage ./protovalidate {
             inherit (self.packages.${system}) cel_expr;
           };

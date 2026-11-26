@@ -156,72 +156,9 @@ constant(true) -> <<"true">>;
 constant(false) -> <<"false">>;
 constant({int, I}) -> integer_to_binary(I);
 constant({uint, U}) -> [integer_to_binary(U), $u];
-constant({double, F}) -> format_double(F);
+constant({double, F}) -> cel_expr_value:format_double(F, 21);
 constant({string, S}) -> quote(S);
 constant({bytes, B}) -> [$b, quote(B)].
-
-%% A double as Go's `%v' formats it: the shortest digits that read back as
-%% the same value, in exponent form below 1e-4 and from 1e21.
-format_double(F) ->
-    {Digits, Exp} = shortest_digits(F),
-    Sign =
-        case F < 0 orelse (F == 0 andalso <<F/float>> =/= <<0.0/float>>) of
-            true -> "-";
-            false -> ""
-        end,
-    N = length(Digits),
-    Text =
-        if
-            Digits =:= "0" ->
-                "0";
-            Exp < -4; Exp >= 21 ->
-                Mantissa =
-                    case Digits of
-                        [D] -> [D];
-                        [D | Ds] -> [D, $. | Ds]
-                    end,
-                ExpSign =
-                    case Exp < 0 of
-                        true -> "-";
-                        false -> "+"
-                    end,
-                ExpDigits = integer_to_list(abs(Exp)),
-                Mantissa ++ "e" ++ ExpSign ++ lists:duplicate(max(0, 2 - length(ExpDigits)), $0) ++
-                    ExpDigits;
-            Exp < 0 ->
-                "0." ++ lists:duplicate(-Exp - 1, $0) ++ Digits;
-            Exp + 1 >= N ->
-                Digits ++ lists:duplicate(Exp + 1 - N, $0);
-            true ->
-                {Int, Frac} = lists:split(Exp + 1, Digits),
-                Int ++ "." ++ Frac
-        end,
-    list_to_binary([Sign, Text]).
-
-%% The significant digits of `abs(F)' and the exponent of its first digit.
-shortest_digits(F) ->
-    Text = float_to_list(abs(F), [short]),
-    {Mantissa, Exp} =
-        case string:split(Text, "e") of
-            [M, E] -> {M, list_to_integer(E)};
-            [M] -> {M, 0}
-        end,
-    {Int, Frac} =
-        case string:split(Mantissa, ".") of
-            [I, Fr] -> {I, Fr};
-            [I] -> {I, ""}
-        end,
-    All = Int ++ Frac,
-    Leading = length(lists:takewhile(fun(C) -> C =:= $0 end, All)),
-    case lists:dropwhile(fun(C) -> C =:= $0 end, All) of
-        "" ->
-            {"0", 0};
-        Significant ->
-            Trimmed = lists:reverse(
-                lists:dropwhile(fun(C) -> C =:= $0 end, lists:reverse(Significant))
-            ),
-            {Trimmed, Exp + length(Int) - 1 - Leading}
-    end.
 
 %% A string or bytes in double quotes, with the escapes of Go's
 %% `strconv.Quote' for quotes, backslashes and control characters.
