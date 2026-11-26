@@ -24,6 +24,7 @@
     compare/2,
     is_double/1,
     format_double/2,
+    format_double_plain/1,
     int/1,
     uint/1,
     error/1,
@@ -268,6 +269,31 @@ format_double(F, ExpThreshold) ->
                 ExpDigits = integer_to_list(abs(Exp)),
                 Padding = lists:duplicate(max(0, 2 - length(ExpDigits)), $0),
                 Mantissa ++ "e" ++ ExpSign ++ Padding ++ ExpDigits;
+            Exp < 0 ->
+                "0." ++ lists:duplicate(-Exp - 1, $0) ++ Digits;
+            Exp + 1 >= N ->
+                Digits ++ lists:duplicate(Exp + 1 - N, $0);
+            true ->
+                {Int, Frac} = lists:split(Exp + 1, Digits),
+                Int ++ "." ++ Frac
+        end,
+    list_to_binary([Sign, Text]).
+
+%% @doc A finite double in plain decimal with the shortest digits that read
+%% back as the same value, as Go's `FormatFloat(d, 'f', -1, 64)'.
+-spec format_double_plain(float()) -> binary().
+format_double_plain(F) ->
+    {Digits, Exp} = shortest_digits(F),
+    Sign =
+        case <<F/float>> of
+            <<1:1, _:63>> -> "-";
+            _ -> ""
+        end,
+    N = length(Digits),
+    Text =
+        if
+            Digits =:= "0" ->
+                "0";
             Exp < 0 ->
                 "0." ++ lists:duplicate(-Exp - 1, $0) ++ Digits;
             Exp + 1 >= N ->

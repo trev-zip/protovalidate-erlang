@@ -16,8 +16,6 @@
       <<"the network extension is not implemented">>}.
 {skip,{<<"optionals">>,'*','*'},<<"optional types are not implemented">>}.
 {skip,{<<"sets_ext">>,'*','*'},<<"the sets extension is not implemented">>}.
-{skip,{<<"string_ext">>,'*','*'},
-      <<"the strings extension is not implemented">>}.
 {skip,{<<"proto2_ext">>,'*','*'},
       <<"the proto extension library (proto.getExt) is not implemented">>}.
 

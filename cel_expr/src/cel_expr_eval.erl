@@ -16,7 +16,7 @@
 
 -export([plan/2, eval/2]).
 
--export_type([env/0, program/0, activation/0, function_impl/0]).
+-export_type([env/0, program/0, activation/0, function_impl/0, extension/0]).
 
 %% Implementations of functions by name and call style, called with the
 %% arguments' values (a receiver first). A function returns a value, fails
@@ -25,12 +25,16 @@
 -type function_impl() :: fun(([cel_expr_value:value()]) -> cel_expr_value:value()).
 
 %% `container' is the protobuf package or message names are resolved in,
-%% `provider' reads messages, and `functions' adds or replaces functions.
+%% `provider' reads messages, `extensions' adds extension libraries
+%% (`strings'), and `functions' adds or replaces functions.
 -type env() :: #{
     container => binary(),
     provider => cel_expr_provider:provider(),
+    extensions => [extension()],
     functions => #{{binary(), cel_expr_stdlib:style()} => function_impl()}
 }.
+
+-type extension() :: strings.
 
 %% Variables by name, or a function that finds them. A variable whose value
 %% is `{error, Message}' fails the expressions that use it.
@@ -62,10 +66,19 @@ plan(#{expr := Expr}, Options) ->
     Env = #env{
         container = maps:get(container, Options, <<>>),
         provider = Provider,
-        functions = maps:get(functions, Options, #{}),
+        functions = maps:merge(
+            lists:foldl(
+                fun(Extension, Acc) -> maps:merge(Acc, extension_functions(Extension)) end,
+                #{},
+                maps:get(extensions, Options, [])
+            ),
+            maps:get(functions, Options, #{})
+        ),
         ctx = #{provider => Provider}
     },
     p(Expr, #{}, Env).
+
+extension_functions(strings) -> cel_expr_ext_strings:functions().
 
 %% @doc Evaluates a planned expression.
 -spec eval(program(), activation()) -> {ok, cel_expr_value:value()} | {error, binary()}.

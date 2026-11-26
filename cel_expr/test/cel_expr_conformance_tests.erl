@@ -113,7 +113,12 @@ run(Test) ->
 
 run_test(Test) ->
     Parse = #{optional_syntax => true, macros => not flag(Test, <<"disable_macros">>)},
-    Env = #{parse => Parse, container => text(Test, <<"container">>), provider => provider()},
+    Env = #{
+        parse => Parse,
+        container => text(Test, <<"container">>),
+        provider => provider(),
+        extensions => [strings]
+    },
     Bindings = maps:from_list([
         binding(Entry)
      || {message, Entry} <- cel_expr_textproto:all(<<"bindings">>, Test)

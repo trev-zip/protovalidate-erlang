@@ -7,7 +7,7 @@
 protovalidate and CEL for Erlang, Elixir and Gleam
 
 > [!WARNING]
-> very early work in progress: `cel_expr` parses and evaluates expressions, with protobuf messages, but has no type checker or extension libraries yet, and `protovalidate` does nothing yet
+> very early work in progress: `cel_expr` parses and evaluates expressions, with protobuf messages and the strings extension, but has no type checker or other extension libraries yet, and `protovalidate` does nothing yet
 
 | package                          | description                                                                                                                |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
