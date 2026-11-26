@@ -5,6 +5,7 @@
   erlfmt,
   gleam,
   protobuf,
+  python3,
   self,
   stdenv,
   # protovalidate's source, for buf/validate/validate.proto
@@ -29,6 +30,22 @@ in
 
   # protovalidate as Gleam builds and publishes it: the binding's tests.
   gleam = packages.protovalidate.gleam;
+
+  # protovalidate's Gleam dependencies are what sync-gleam-deps makes of cel_expr's.
+  gleam-deps = {
+    root = ../.;
+    files = [
+      ./gleam_deps.py
+      ./gleam.toml
+      ./manifest.toml
+      ../cel_expr/gleam.toml
+      ../cel_expr/manifest.toml
+    ];
+    packages = [ python3 ];
+    script = ''
+      python3 -I protovalidate/gleam_deps.py check
+    '';
+  };
 
   # protovalidate's conformance tests, with exact violation messages and compilation errors told
   # from runtime ones.

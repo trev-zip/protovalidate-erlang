@@ -97,6 +97,9 @@
           update = pkgs.mkShell {
             packages = with pkgs; [
               trev.renovate
+              # the gleam manager updates cel_expr/manifest.toml and protovalidate/manifest.toml
+              # with it
+              gleam
             ];
           };
 
@@ -105,6 +108,18 @@
               flake-checker # nix
               zizmor # actions
             ];
+          };
+        };
+
+        # nix run [#...]
+        apps = pkgs.mkApps {
+          # protovalidate's Gleam dependencies, from cel_expr's (see the script). Renovate runs it
+          # after updating cel_expr's.
+          sync-gleam-deps = {
+            packages = [ pkgs.python3 ];
+            script = ''
+              python3 -I protovalidate/gleam_deps.py sync
+            '';
           };
         };
 
@@ -129,6 +144,7 @@
             beamMinimal29Packages.elixir
             nixfmt
             oxfmt
+            ruff
           ];
         };
 

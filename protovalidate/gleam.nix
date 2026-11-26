@@ -33,6 +33,7 @@ mkGleamPackage (finalAttrs: {
         lib.fileset.unions [
           ./_checkouts
           ./conformance.nix
+          ./gleam_deps.py
         ]
       ))
       (sources ../cel_expr)
