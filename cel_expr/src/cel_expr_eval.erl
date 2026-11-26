@@ -25,10 +25,10 @@
 -type function_impl() :: fun(([cel_expr_value:value()]) -> cel_expr_value:value()).
 
 %% `container' is the protobuf package or message names are resolved in,
-%% `provider' reads messages, `extensions' adds extension libraries
-%% (`strings', `optional'), `functions' adds or replaces functions, and `constants'
-%% binds variables whose values are known when the expression is planned,
-%% which planning folds into it.
+%% `provider' reads messages, `extensions' adds extension libraries (see
+%% {@link cel_expr}), `functions' adds or replaces functions, and
+%% `constants' binds variables whose values are known when the expression
+%% is planned, which planning folds into it.
 -type env() :: #{
     container => binary(),
     constants => #{binary() => cel_expr_value:value()},
@@ -37,7 +37,18 @@
     functions => #{{binary(), cel_expr_stdlib:style()} => function_impl()}
 }.
 
--type extension() :: strings | optional.
+-type extension() ::
+    bindings
+    | block
+    | comprehensions
+    | encoders
+    | lists
+    | math
+    | network
+    | optional
+    | protos
+    | sets
+    | strings.
 
 %% Variables by name, or a function that finds them. A variable whose value
 %% is `{error, Message}' fails the expressions that use it.
@@ -62,7 +73,11 @@
     functions :: #{{binary(), cel_expr_stdlib:style()} => function_impl()},
     ctx :: cel_expr_stdlib:context(),
     %% Whether the optional extension's `or' and `orValue' are lazy.
-    optional :: boolean()
+    optional :: boolean(),
+    %% Whether `cel.@block' binds its slots (the bindings extension).
+    block :: boolean(),
+    %% Whether `net.IP' and `net.CIDR' name types (the network extension).
+    network :: boolean()
 }).
 
 %% @doc Plans an expression.
@@ -77,20 +92,46 @@ plan(#{expr := Expr}, Options) ->
         functions = maps:merge(
             lists:foldl(
                 fun(Extension, Acc) ->
-                    maps:merge(Acc, extension_functions(Extension, Provider))
+                    %% Extensions may overload the same function, as the
+                    %% strings and lists extensions do `reverse'.
+                    maps:merge_with(
+                        fun(_, First, Second) -> either(First, Second) end,
+                        Acc,
+                        extension_functions(Extension, Provider)
+                    )
                 end,
                 #{},
-                Extensions
+                lists:usort(Extensions)
             ),
             maps:get(functions, Options, #{})
         ),
         ctx = #{provider => Provider},
-        optional = lists:member(optional, Extensions)
+        optional = lists:member(optional, Extensions),
+        block = lists:member(bindings, Extensions),
+        network = lists:member(network, Extensions)
     },
     p(Expr, #{}, Env).
 
-extension_functions(strings, _Provider) -> cel_expr_ext_strings:functions();
-extension_functions(optional, Provider) -> cel_expr_ext_optional:functions(Provider).
+extension_functions(strings, _Provider) ->
+    cel_expr_ext_strings:functions();
+extension_functions(optional, Provider) ->
+    cel_expr_ext_optional:functions(Provider);
+extension_functions(comprehensions, _Provider) ->
+    #{{<<"cel.@mapInsert">>, global} => fun map_insert/1};
+extension_functions(encoders, _Provider) ->
+    cel_expr_ext_encoders:functions();
+extension_functions(lists, Provider) ->
+    cel_expr_ext_lists:functions(Provider);
+extension_functions(math, _Provider) ->
+    cel_expr_ext_math:functions();
+extension_functions(network, _Provider) ->
+    cel_expr_ext_network:functions();
+extension_functions(sets, Provider) ->
+    cel_expr_ext_sets:functions(Provider);
+extension_functions(Extension, _Provider) when
+    Extension =:= bindings; Extension =:= block; Extension =:= protos
+->
+    #{}.
 
 %% @doc Evaluates a planned expression.
 -spec eval(program(), activation()) -> {ok, cel_expr_value:value()} | {error, binary()}.
@@ -149,6 +190,12 @@ p({call, _, undefined, <<"@not_strictly_false">>, [A]}, Scope, Env) ->
             _ -> true
         end
     end};
+p(
+    {call, _, undefined, <<"cel.@block">>, [{list, _, Slots, []}, Body]},
+    Scope,
+    #env{block = true} = Env
+) ->
+    block(Slots, Body, Scope, Env);
 p({call, _, undefined, <<"_?._">>, [Operand, {const, _, {string, Field}}]}, Scope, Env) ->
     Provider = Env#env.provider,
     unary(p(Operand, Scope, Env), fun(Value) -> optional_select(Value, Field, Provider) end, true);
@@ -298,8 +345,8 @@ select_all(Value, Selects, Env) ->
 
 %% What a name refers to regardless of the activation: a type or an enum
 %% value.
-static(Name, #env{provider = Provider}) ->
-    case builtin_type(Name) of
+static(Name, #env{provider = Provider, network = Network}) ->
+    case builtin_type(Name) orelse (Network andalso is_network_type(Name)) of
         true ->
             {ok, {type, Name}};
         false ->
@@ -330,6 +377,8 @@ builtin_type(Name) ->
         <<"google.protobuf.Timestamp">>,
         <<"google.protobuf.Duration">>
     ]).
+
+is_network_type(Name) -> Name =:= <<"net.IP">> orelse Name =:= <<"net.CIDR">>.
 
 %% The full names `Name' may stand for in `Container', most specific
 %% first: in `a.b', `x' is `a.b.x', `a.x' or `x'.
@@ -549,25 +598,79 @@ function(Name, Style, #env{functions = Functions, ctx = Ctx}) ->
             end
     end.
 
-%% Calls a custom function, for which a missing clause is a missing
-%% overload.
+%% Calls a custom function, for which a missing clause in its module is a
+%% missing overload.
 custom(Name, Fun, Args) ->
     try
         Fun(Args)
     catch
         error:function_clause:Stack ->
-            {module, Module} = erlang:fun_info(Fun, module),
-            {name, Function} = erlang:fun_info(Fun, name),
-            case Stack of
-                [{Module, Function, _, _} | _] ->
+            case own_clause(Fun, Stack) of
+                true ->
                     Types = lists:join(<<", ">>, [cel_expr_value:type_name(A) || A <- Args]),
                     throw(err(iolist_to_binary([<<"no such overload: ">>, Name, $(, Types, $)])));
-                _ ->
+                false ->
                     erlang:raise(error, function_clause, Stack)
             end
     end.
 
+%% Whether a function clause error is in the module of `Fun'.
+own_clause(Fun, [{Module, _, _, _} | _]) ->
+    erlang:fun_info(Fun, module) =:= {module, Module};
+own_clause(_Fun, _Stack) ->
+    false.
+
+%% Two implementations of a function, as one: the second for arguments the
+%% first has no clause for.
+either(First, Second) ->
+    fun(Args) ->
+        try
+            First(Args)
+        catch
+            error:function_clause:Stack ->
+                case own_clause(First, Stack) of
+                    true -> second(Second, Args);
+                    false -> erlang:raise(error, function_clause, Stack)
+                end
+        end
+    end.
+
+second(Second, Args) ->
+    try
+        Second(Args)
+    catch
+        error:function_clause:Stack ->
+            case own_clause(Second, Stack) of
+                true -> erlang:error(function_clause);
+                false -> erlang:raise(error, function_clause, Stack)
+            end
+    end.
+
 %%% Literals
+
+%% `cel.@mapInsert(m, k, v)' and `cel.@mapInsert(m, other)', which the
+%% two-variable comprehensions build maps with: `m' with new keys.
+map_insert([Map, Other]) when is_map(Map), is_map(Other) ->
+    maps:fold(fun(K, V, Acc) -> map_insert([Acc, K, V]) end, Map, Other);
+map_insert([Map, K, V]) when is_map(Map) ->
+    case is_key(K) of
+        false ->
+            throw(err(<<"unsupported map key type: ", (cel_expr_value:type_name(K))/binary>>));
+        true ->
+            case lists:any(fun(Existing) -> same_key(K, Existing) end, maps:keys(Map)) of
+                true ->
+                    Key =
+                        case K of
+                            {uint, N} -> integer_to_binary(N);
+                            _ when is_integer(K) -> integer_to_binary(K);
+                            _ when is_boolean(K) -> atom_to_binary(K);
+                            _ -> K
+                        end,
+                    throw(err(<<"insert failed: key ", Key/binary, " already exists">>));
+                false ->
+                    Map#{K => V}
+            end
+    end.
 
 new_map(KeysAndValues) ->
     new_map(KeysAndValues, #{}).
@@ -612,6 +715,28 @@ new_message(Type, Fields, Provider) ->
         true -> cel_expr_wkt:new(Type, Fields);
         false -> cel_expr_provider:new_message(Provider, Type, Fields)
     end.
+
+%%% Blocks
+
+%% `cel.@block([s0, s1, ...], e)': `e' with `@index0', `@index1', ... bound
+%% to the slots' values, each slot seeing those before it. A slot that
+%% fails fails only the expressions that use it.
+block(Slots, Body, Scope, Env) ->
+    {Plans, BodyScope} = lists:mapfoldl(
+        fun({I, Slot}, S) ->
+            Name = <<"@index", (integer_to_binary(I))/binary>>,
+            {{Name, p(Slot, S, Env)}, S#{Name => true}}
+        end,
+        Scope,
+        lists:enumerate(0, Slots)
+    ),
+    BodyPlan = p(Body, BodyScope, Env),
+    {dyn, fun({Vars, Activation}) ->
+        Bound = lists:foldl(
+            fun({Name, Plan}, V) -> V#{Name => try_run(Plan, {V, Activation})} end, Vars, Plans
+        ),
+        run(BodyPlan, {Bound, Activation})
+    end}.
 
 %%% Comprehensions
 

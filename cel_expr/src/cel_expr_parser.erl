@@ -22,15 +22,22 @@
 %% `max_recursion_depth' (250) limits nesting; `max_code_points' (100000)
 %% the source's length. `optional_syntax' (false) allows `.?', `[?' and
 %% `?' entries, `ident_escape_syntax' (true) backquoted field names,
-%% `macros' (true) expands macros, and `hidden_accumulator_name' (true)
-%% names comprehension accumulators `@result' instead of `__result__'.
+%% `macros' (true) expands macros, `hidden_accumulator_name' (true)
+%% names comprehension accumulators `@result' instead of `__result__', and
+%% `extensions' ([]) adds the macros of extension libraries (see
+%% {@link cel_expr}): `cel.bind' (`bindings'), the two-variable
+%% comprehensions (`comprehensions'), `sortBy' (`lists'), `math.greatest'
+%% and `math.least' (`math'), `proto.getExt' and `proto.hasExt'
+%% (`protos'), and cel-go's test-only macros for `cel.@block'
+%% (`block'): `cel.block', `cel.index', `cel.iterVar' and `cel.accuVar'.
 -type options() :: #{
     max_recursion_depth => pos_integer(),
     max_code_points => pos_integer(),
     optional_syntax => boolean(),
     ident_escape_syntax => boolean(),
     macros => boolean(),
-    hidden_accumulator_name => boolean()
+    hidden_accumulator_name => boolean(),
+    extensions => [atom()]
 }.
 
 %% A line from 1 and a column from 0, counted in code points, or `none' for
@@ -51,6 +58,7 @@
     optional_syntax :: boolean(),
     ident_escape_syntax :: boolean(),
     macros :: boolean(),
+    extensions :: [atom()],
     accu :: binary()
 }).
 
@@ -92,6 +100,7 @@ parse(Source, LineOffsets, Options) ->
                 optional_syntax = maps:get(optional_syntax, Options, false),
                 ident_escape_syntax = maps:get(ident_escape_syntax, Options, true),
                 macros = maps:get(macros, Options, true),
+                extensions = maps:get(extensions, Options, []),
                 accu =
                     case maps:get(hidden_accumulator_name, Options, true) of
                         true -> ?HIDDEN_ACCUMULATOR;
@@ -601,21 +610,336 @@ global_call(Id, <<"has">>, [Arg], #st{macros = true} = S) ->
 global_call(Id, Function, Args, S) ->
     {{call, Id, undefined, Function, Args}, S}.
 
-receiver_call(
-    Id, Function, Target, [_, _] = Args, #st{macros = true, optional_syntax = true} = S
-) when
-    Function =:= <<"optMap">>; Function =:= <<"optFlatMap">>
-->
-    optional_map(Function, Id, Target, Args, S);
 receiver_call(Id, Function, Target, Args, #st{macros = true} = S) ->
-    case comprehension_macro(Function, length(Args)) of
+    case extension_macro(Function, Target, length(Args), S) of
         undefined ->
-            {{call, Id, Target, Function, Args}, S};
-        Kind ->
-            expand(Kind, Id, Target, Args, S)
+            case comprehension_macro(Function, length(Args)) of
+                undefined -> {{call, Id, Target, Function, Args}, S};
+                Kind -> expand(Kind, Id, Target, Args, S)
+            end;
+        Macro ->
+            Macro(Id, Target, Args, S)
     end;
 receiver_call(Id, Function, Target, Args, S) ->
     {{call, Id, Target, Function, Args}, S}.
+
+%% The macro of an enabled extension that a receiver call is, if any: some
+%% take a namespace (`cel', `math' or `proto') as their target.
+extension_macro(Function, Target, Arity, #st{extensions = Extensions} = S) ->
+    Namespace =
+        case Target of
+            {ident, _, Name} -> Name;
+            _ -> undefined
+        end,
+    Enabled = fun(Extension) -> lists:member(Extension, Extensions) end,
+    case {Namespace, Function, Arity} of
+        _ when
+            (Function =:= <<"optMap">> orelse Function =:= <<"optFlatMap">>),
+            Arity =:= 2,
+            S#st.optional_syntax
+        ->
+            fun(Id, T, Args, St) -> optional_map(Function, Id, T, Args, St) end;
+        {<<"cel">>, <<"bind">>, 3} ->
+            enabled(Enabled(bindings), fun cel_bind/4);
+        {<<"cel">>, <<"block">>, 2} ->
+            enabled(Enabled(block), fun cel_block/4);
+        {<<"cel">>, <<"index">>, 1} ->
+            enabled(Enabled(block), fun cel_index/4);
+        {<<"cel">>, <<"iterVar">>, 2} ->
+            enabled(Enabled(block), fun(Id, T, Args, St) ->
+                comprehension_var(<<"cel.iterVar">>, <<"@it">>, Id, T, Args, St)
+            end);
+        {<<"cel">>, <<"accuVar">>, 2} ->
+            enabled(Enabled(block), fun(Id, T, Args, St) ->
+                comprehension_var(<<"cel.accuVar">>, <<"@ac">>, Id, T, Args, St)
+            end);
+        {<<"math">>, <<"greatest">>, _} ->
+            enabled(Enabled(math), fun(Id, T, Args, St) ->
+                math_extremum(<<"greatest">>, <<"math.@max">>, Id, T, Args, St)
+            end);
+        {<<"math">>, <<"least">>, _} ->
+            enabled(Enabled(math), fun(Id, T, Args, St) ->
+                math_extremum(<<"least">>, <<"math.@min">>, Id, T, Args, St)
+            end);
+        {<<"proto">>, <<"getExt">>, 2} ->
+            enabled(Enabled(protos), fun(Id, T, Args, St) -> proto_ext(false, Id, T, Args, St) end);
+        {<<"proto">>, <<"hasExt">>, 2} ->
+            enabled(Enabled(protos), fun(Id, T, Args, St) -> proto_ext(true, Id, T, Args, St) end);
+        {_, <<"sortBy">>, 2} ->
+            enabled(Enabled(lists), fun sort_by/4);
+        {_, _, N} when N =:= 3; N =:= 4 ->
+            case two_var_macro(Function, N) of
+                undefined ->
+                    undefined;
+                Kind ->
+                    enabled(Enabled(comprehensions), fun(Id, T, Args, St) ->
+                        expand_two_var(Kind, Id, T, Args, St)
+                    end)
+            end;
+        _ ->
+            undefined
+    end.
+
+enabled(true, Macro) -> Macro;
+enabled(false, _Macro) -> undefined.
+
+%% `cel.bind(v, init, e)': `e' with `v' bound to `init'.
+cel_bind(Id, Target, [VarExpr, Init, Expr] = Args, S0) ->
+    case VarExpr of
+        {ident, VarId, Var} ->
+            Off = maps:get(Id, S0#st.positions),
+            S1 = forget(cel_expr_ast:id(Target), forget(VarId, S0)),
+            bind(Var, Init, Expr, Off, S1);
+        _ ->
+            Message = <<"cel.bind() variable names must be simple identifiers">>,
+            {{call, Id, Target, <<"bind">>, Args}, report(position(VarExpr, S0), Message, S0)}
+    end.
+
+%% `cel.block([s0, s1, ...], e)': `cel.@block', which evaluates `e' with
+%% `@index0', `@index1', ... bound to the slots.
+cel_block(Id, Target, [Slots, _] = Args, S) ->
+    case Slots of
+        {list, _, _, _} ->
+            {{call, Id, undefined, <<"cel.@block">>, Args}, forget(cel_expr_ast:id(Target), S)};
+        _ ->
+            Message = <<"cel.block requires the first arg to be a list literal">>,
+            {{call, Id, Target, <<"block">>, Args}, report(position(Slots, S), Message, S)}
+    end.
+
+%% `cel.index(N)': `@indexN'.
+cel_index(Id, Target, [Index] = Args, S) ->
+    case Index of
+        {const, _, {int, N}} when N >= 0 ->
+            Name = <<"@index", (integer_to_binary(N))/binary>>,
+            {{ident, Id, Name}, forget(cel_expr_ast:id(Index), forget(cel_expr_ast:id(Target), S))};
+        _ ->
+            Message = <<"cel.index requires a single non-negative int constant arg">>,
+            {{call, Id, Target, <<"index">>, Args}, report(position(Index, S), Message, S)}
+    end.
+
+%% `cel.iterVar(D, U)' and `cel.accuVar(D, U)': `@it:D:U' and `@ac:D:U'.
+comprehension_var(Function, Prefix, Id, Target, [Depth, Unique] = Args, S) ->
+    case [N || {const, _, {int, N}} <- Args, N >= 0] of
+        [D, U] ->
+            Name = iolist_to_binary([Prefix, $:, integer_to_binary(D), $:, integer_to_binary(U)]),
+            Discarded = [Target, Depth, Unique],
+            {
+                {ident, Id, Name},
+                lists:foldl(fun(E, St) -> forget(cel_expr_ast:id(E), St) end, S, Discarded)
+            };
+        _ ->
+            Bad = hd([A || A <- Args, not is_non_negative_int(A)]),
+            Message = <<Function/binary, " requires two non-negative int constant args">>,
+            {
+                {call, Id, Target, lists:last(binary:split(Function, <<".">>)), Args},
+                report(position(Bad, S), Message, S)
+            }
+    end.
+
+is_non_negative_int({const, _, {int, N}}) -> N >= 0;
+is_non_negative_int(_) -> false.
+
+%% `math.greatest(...)' and `math.least(...)': `math.@max' and `math.@min'
+%% of one argument, two, or a list of more.
+math_extremum(Name, Function, Id, Target, Args, S0) ->
+    Macro = <<"math.", Name/binary, "()">>,
+    Call = fun(CallArgs, S) ->
+        {{call, Id, undefined, Function, CallArgs}, forget(cel_expr_ast:id(Target), S)}
+    end,
+    Fail = fun(Expr, Message) ->
+        {{call, Id, Target, Name, Args}, report(position(Expr, S0), Message, S0)}
+    end,
+    case Args of
+        [] ->
+            Fail(Target, <<Macro/binary, " requires at least one argument">>);
+        [Arg] ->
+            case numeric_list_literal(Arg) orelse numeric_arg(Arg) of
+                true -> Call(Args, S0);
+                false -> Fail(Arg, <<Macro/binary, " invalid single argument value">>)
+            end;
+        _ ->
+            case [A || A <- Args, not numeric_arg(A)] of
+                [Bad | _] ->
+                    Fail(Bad, <<Macro/binary, " simple literal arguments must be numeric">>);
+                [] when length(Args) =:= 2 ->
+                    Call(Args, S0);
+                [] ->
+                    Off = maps:get(Id, S0#st.positions),
+                    {List, S1} = node(Off, fun(I) -> {list, I, Args, []} end, S0),
+                    Call([List], S1)
+            end
+    end.
+
+%% Whether an argument may be a number: a numeric literal, or an
+%% expression that is not a literal of another type.
+numeric_arg({const, _, {Kind, _}}) -> Kind =:= int orelse Kind =:= uint orelse Kind =:= double;
+numeric_arg({const, _, _}) -> false;
+numeric_arg({list, _, _, _}) -> false;
+numeric_arg({map, _, _}) -> false;
+numeric_arg({struct, _, _, _}) -> false;
+numeric_arg(_) -> true.
+
+numeric_list_literal({list, _, [_ | _] = Elements, _}) -> lists:all(fun numeric_arg/1, Elements);
+numeric_list_literal(_) -> false.
+
+%% `proto.getExt(m, ext.name)' and `proto.hasExt(m, ext.name)': selecting
+%% the extension field `ext.name' of `m', or testing its presence.
+proto_ext(TestOnly, Id, Target, [Message, Name] = Args, S) ->
+    case Name of
+        {select, _, _, _, false} ->
+            case qualified_ident(Name) of
+                {ok, Field} ->
+                    Discarded = forget_all(Name, forget(cel_expr_ast:id(Target), S)),
+                    {{select, Id, Message, Field, TestOnly}, Discarded};
+                error ->
+                    invalid_extension(Id, Target, TestOnly, Args, S)
+            end;
+        _ ->
+            invalid_extension(Id, Target, TestOnly, Args, S)
+    end.
+
+invalid_extension(Id, Target, TestOnly, [_, Name] = Args, S) ->
+    Function =
+        case TestOnly of
+            true -> <<"hasExt">>;
+            false -> <<"getExt">>
+        end,
+    {
+        {call, Id, Target, Function, Args},
+        report(position(Name, S), <<"invalid extension field">>, S)
+    }.
+
+qualified_ident({ident, _, Name}) ->
+    {ok, Name};
+qualified_ident({select, _, Operand, Field, false}) ->
+    case qualified_ident(Operand) of
+        {ok, Prefix} -> {ok, <<Prefix/binary, ".", Field/binary>>};
+        error -> error
+    end;
+qualified_ident(_) ->
+    error.
+
+forget_all({select, Id, Operand, _, _}, S) -> forget_all(Operand, forget(Id, S));
+forget_all({ident, Id, _}, S) -> forget(Id, S).
+
+%% `l.sortBy(v, key)': `l' sorted by `key' for each element `v', as
+%% `@sortByAssociatedKeys' of `l' and the keys, with `l' bound once.
+sort_by(Id, Target, [VarExpr, _] = Args, S0) ->
+    Sortable =
+        case Target of
+            {list, _, _, _} -> true;
+            {select, _, _, _, _} -> true;
+            {ident, _, _} -> true;
+            {comprehension, _, _} -> true;
+            {call, _, _, _, _} -> true;
+            _ -> false
+        end,
+    case {Sortable, VarExpr} of
+        {false, _} ->
+            Message =
+                <<"sortBy can only be applied to a list, identifier, comprehension, call or select expression">>,
+            {{call, Id, Target, <<"sortBy">>, Args}, report(position(Target, S0), Message, S0)};
+        {true, {ident, _, _}} ->
+            Off = maps:get(Id, S0#st.positions),
+            Input = <<"@__sortBy_input__">>,
+            {MapTarget, S1} = node(Off, fun(I) -> {ident, I, Input} end, S0),
+            {MapId, S2} = new_id(Off, S1),
+            {Keys, S3} = expand(map, MapId, MapTarget, Args, S2),
+            {Receiver, S4} = node(Off, fun(I) -> {ident, I, Input} end, S3),
+            {Sorted, S5} = node(
+                Off, fun(I) -> {call, I, Receiver, <<"@sortByAssociatedKeys">>, [Keys]} end, S4
+            ),
+            bind(Input, Target, Sorted, Off, S5);
+        {true, _} ->
+            Message = <<"argument is not an identifier">>,
+            {{call, Id, Target, <<"sortBy">>, Args}, report(position(VarExpr, S0), Message, S0)}
+    end.
+
+two_var_macro(<<"all">>, 3) -> all;
+two_var_macro(<<"exists">>, 3) -> exists;
+two_var_macro(<<"existsOne">>, 3) -> exists_one;
+two_var_macro(<<"exists_one">>, 3) -> exists_one;
+two_var_macro(<<"transformList">>, _) -> transform_list;
+two_var_macro(<<"transformMap">>, _) -> transform_map;
+two_var_macro(<<"transformMapEntry">>, _) -> transform_map_entry;
+two_var_macro(_, _) -> undefined.
+
+%% The two-variable comprehensions, as cel-go's extension expands them.
+expand_two_var(Kind, Id, Target, [Var1Expr, Var2Expr | Rest] = Args, #st{accu = Accu} = S0) ->
+    Function =
+        case Kind of
+            all -> <<"all">>;
+            exists -> <<"exists">>;
+            exists_one -> <<"existsOne">>;
+            transform_list -> <<"transformList">>;
+            transform_map -> <<"transformMap">>;
+            transform_map_entry -> <<"transformMapEntry">>
+        end,
+    Call = {call, Id, Target, Function, Args},
+    Overwrites = fun(V) -> V =:= Accu orelse V =:= ?ACCUMULATOR end,
+    case {Var1Expr, Var2Expr} of
+        {{ident, _, _}, {ident, _, _}} ->
+            {ident, Var1Id, Var1} = Var1Expr,
+            {ident, Var2Id, Var2} = Var2Expr,
+            Message = <<"iteration variable overwrites accumulator variable">>,
+            if
+                Var1 =:= Var2 ->
+                    Duplicate = <<"duplicate variable name: ", Var1/binary>>,
+                    {Call, report(position(Var2Expr, S0), Duplicate, S0)};
+                true ->
+                    case {Overwrites(Var1), Overwrites(Var2)} of
+                        {true, _} ->
+                            {Call, report(position(Var1Expr, S0), Message, S0)};
+                        {_, true} ->
+                            {Call, report(position(Var2Expr, S0), Message, S0)};
+                        _ ->
+                            Off = maps:get(Id, S0#st.positions),
+                            S1 = forget(Var2Id, forget(Var1Id, S0)),
+                            {Parts, S2} = two_var_comprehension(Kind, Var1, Rest, Off, S1),
+                            Comprehension = Parts#{
+                                iter_var => Var1,
+                                iter_var2 => Var2,
+                                iter_range => Target,
+                                accu_var => Accu
+                            },
+                            {{comprehension, Id, Comprehension}, S2}
+                    end
+            end;
+        {{ident, _, _}, _} ->
+            {Call, report(position(Var2Expr, S0), <<"argument must be a simple name">>, S0)};
+        _ ->
+            {Call, report(position(Var1Expr, S0), <<"argument must be a simple name">>, S0)}
+    end.
+
+two_var_comprehension(Kind, _Var1, [Pred], Off, S) when
+    Kind =:= all; Kind =:= exists; Kind =:= exists_one
+->
+    comprehension(Kind, [undefined, Pred], Off, S);
+two_var_comprehension(transform_list, _Var1, Rest, Off, S) ->
+    {Pred, Transform} = filter_transform(Rest),
+    append_step(Off, Transform, Pred, S);
+two_var_comprehension(Kind, Var1, Rest, Off, S0) ->
+    {Pred, Transform} = filter_transform(Rest),
+    {Init, S1} = node(Off, fun(I) -> {map, I, []} end, S0),
+    {Cond, S2} = node(Off, fun(I) -> {const, I, true} end, S1),
+    {Insert, S3} =
+        case Kind of
+            transform_map ->
+                {Key, S2a} = node(Off, fun(I) -> {ident, I, Var1} end, S2),
+                call(Off, <<"cel.@mapInsert">>, [accu, Key, Transform], S2a);
+            transform_map_entry ->
+                call(Off, <<"cel.@mapInsert">>, [accu, Transform], S2)
+        end,
+    {Step, S4} =
+        case Pred of
+            undefined -> {Insert, S3};
+            _ -> call(Off, <<"_?_:_">>, [Pred, Insert, accu], S3)
+        end,
+    {Result, S5} = accu(Off, S4),
+    {parts(Init, Cond, Step, Result), S5}.
+
+filter_transform([Transform]) -> {undefined, Transform};
+filter_transform([Pred, Transform]) -> {Pred, Transform}.
 
 comprehension_macro(<<"all">>, 2) -> all;
 comprehension_macro(<<"exists">>, 2) -> exists;

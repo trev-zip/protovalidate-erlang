@@ -1,9 +1,9 @@
 %% @doc The declarations the type checker knows without being told: the
-%% standard functions' overloads, as cel-go declares them, the strings
-%% extension's, and the identifiers of the built-in types.
+%% standard functions' overloads, as cel-go declares them, the
+%% extensions', and the identifiers of the built-in types.
 -module(cel_expr_decls).
 
--export([standard/0, strings/0, optional/0, type_ident/1, wkt_type/1]).
+-export([standard/0, extension/1, type_ident/1, wkt_type/1]).
 
 -export_type([overload/0]).
 
@@ -15,6 +15,18 @@
 
 -define(A, {param, <<"A">>}).
 -define(B, {param, <<"B">>}).
+
+%% @doc The overloads of an extension's functions.
+-spec extension(cel_expr_eval:extension()) -> [overload()].
+extension(strings) -> strings();
+extension(optional) -> optional();
+extension(comprehensions) -> comprehensions();
+extension(encoders) -> encoders();
+extension(lists) -> lists();
+extension(math) -> math();
+extension(network) -> network();
+extension(sets) -> sets();
+extension(Extension) when Extension =:= bindings; Extension =:= block; Extension =:= protos -> [].
 
 %% @doc The standard functions' overloads.
 -spec standard() -> [overload()].
@@ -184,8 +196,6 @@ standard() ->
         {<<"getMilliseconds">>, receiver, [duration], int}
     ].
 
-%% @doc The strings extension's overloads.
--spec strings() -> [overload()].
 strings() ->
     [
         {<<"charAt">>, receiver, [string, int], string},
@@ -213,8 +223,6 @@ strings() ->
 -define(V, {param, <<"V">>}).
 -define(OPT(T), {opaque, <<"optional_type">>, [T]}).
 
-%% @doc The optional extension's overloads.
--spec optional() -> [overload()].
 optional() ->
     [
         {<<"optional.of">>, global, [?V], ?OPT(?V)},
@@ -235,6 +243,108 @@ optional() ->
         {<<"first">>, receiver, [{list, ?V}], ?OPT(?V)},
         {<<"optional.unwrap">>, global, [{list, ?OPT(?V)}], {list, ?V}},
         {<<"unwrapOpt">>, receiver, [{list, ?OPT(?V)}], {list, ?V}}
+    ].
+
+-define(T, {param, <<"T">>}).
+-define(IP, {opaque, <<"net.IP">>, []}).
+-define(CIDR, {opaque, <<"net.CIDR">>, []}).
+
+comprehensions() ->
+    [
+        {<<"cel.@mapInsert">>, global, [{map, ?K, ?V}, ?K, ?V], {map, ?K, ?V}},
+        {<<"cel.@mapInsert">>, global, [{map, ?K, ?V}, {map, ?K, ?V}], {map, ?K, ?V}}
+    ].
+
+encoders() ->
+    [
+        {<<"base64.decode">>, global, [string], bytes},
+        {<<"base64.encode">>, global, [bytes], string}
+    ].
+
+%% The types `sort' and `sortBy' order by.
+comparable() ->
+    [int, uint, double, bool, duration, timestamp, string, bytes].
+
+lists() ->
+    [
+        {<<"slice">>, receiver, [{list, ?T}, int, int], {list, ?T}},
+        {<<"flatten">>, receiver, [{list, {list, ?T}}], {list, ?T}},
+        {<<"flatten">>, receiver, [{list, dyn}, int], {list, dyn}},
+        {<<"lists.range">>, global, [int], {list, int}},
+        {<<"reverse">>, receiver, [{list, ?T}], {list, ?T}},
+        {<<"distinct">>, receiver, [{list, ?T}], {list, ?T}},
+        {<<"hasOnly">>, receiver, [{list, ?T}, {list, ?T}], bool},
+        {<<"hasAny">>, receiver, [{list, ?T}, {list, ?T}], bool},
+        {<<"hasAll">>, receiver, [{list, ?T}, {list, ?T}], bool},
+        {<<"hasExactly">>, receiver, [{list, ?T}, {list, ?T}], bool}
+    ] ++
+        [{<<"sort">>, receiver, [{list, C}], {list, C}} || C <- comparable()] ++
+        [
+            {<<"@sortByAssociatedKeys">>, receiver, [{list, ?T}, {list, C}], {list, ?T}}
+         || C <- comparable()
+        ].
+
+math() ->
+    Numbers = [double, int, uint],
+    Extrema = lists:append([
+        [{F, global, [N], N} || N <- Numbers] ++
+            [{F, global, [N, N], N} || N <- Numbers] ++
+            [{F, global, [N, M], dyn} || N <- [int, double, uint], M <- Numbers, N =/= M] ++
+            [{F, global, [{list, N}], N} || N <- Numbers]
+     || F <- [<<"math.@min">>, <<"math.@max">>]
+    ]),
+    Extrema ++
+        [
+            {<<"math.", F/binary>>, global, [double], double}
+         || F <- [<<"ceil">>, <<"floor">>, <<"round">>, <<"trunc">>]
+        ] ++
+        [
+            {<<"math.", F/binary>>, global, [double], bool}
+         || F <- [<<"isInf">>, <<"isNaN">>, <<"isFinite">>]
+        ] ++
+        [{<<"math.abs">>, global, [N], N} || N <- Numbers] ++
+        [{<<"math.sign">>, global, [N], N} || N <- Numbers] ++
+        [{<<"math.sqrt">>, global, [N], double} || N <- Numbers] ++
+        [
+            {<<"math.", F/binary>>, global, [N, N], N}
+         || F <- [<<"bitAnd">>, <<"bitOr">>, <<"bitXor">>], N <- [int, uint]
+        ] ++
+        [{<<"math.bitNot">>, global, [N], N} || N <- [int, uint]] ++
+        [
+            {<<"math.", F/binary>>, global, [N, int], N}
+         || F <- [<<"bitShiftLeft">>, <<"bitShiftRight">>], N <- [int, uint]
+        ].
+
+network() ->
+    [
+        {<<"cidr">>, global, [string], ?CIDR},
+        {<<"string">>, global, [?CIDR], string},
+        {<<"containsCIDR">>, receiver, [?CIDR, ?CIDR], bool},
+        {<<"containsCIDR">>, receiver, [?CIDR, string], bool},
+        {<<"containsIP">>, receiver, [?CIDR, ?IP], bool},
+        {<<"containsIP">>, receiver, [?CIDR, string], bool},
+        {<<"family">>, receiver, [?IP], int},
+        {<<"ip">>, global, [string], ?IP},
+        {<<"ip">>, receiver, [?CIDR], ?IP},
+        {<<"string">>, global, [?IP], string},
+        {<<"ip.isCanonical">>, global, [string], bool},
+        {<<"isCIDR">>, global, [string], bool},
+        {<<"isGlobalUnicast">>, receiver, [?IP], bool},
+        {<<"isIP">>, global, [string], bool},
+        {<<"isLinkLocalMulticast">>, receiver, [?IP], bool},
+        {<<"isLinkLocalUnicast">>, receiver, [?IP], bool},
+        {<<"isLoopback">>, receiver, [?IP], bool},
+        {<<"isMask">>, receiver, [?CIDR], bool},
+        {<<"isUnspecified">>, receiver, [?IP], bool},
+        {<<"masked">>, receiver, [?CIDR], ?CIDR},
+        {<<"prefixLength">>, receiver, [?CIDR], int}
+    ].
+
+sets() ->
+    [
+        {<<"sets.contains">>, global, [{list, ?T}, {list, ?T}], bool},
+        {<<"sets.equivalent">>, global, [{list, ?T}, {list, ?T}], bool},
+        {<<"sets.intersects">>, global, [{list, ?T}, {list, ?T}], bool}
     ].
 
 %% @doc The type a built-in type's identifier names, such as `int' or

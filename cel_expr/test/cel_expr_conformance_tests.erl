@@ -114,12 +114,29 @@ run(Test) ->
 %% disables checking, which may be all it does (`check_only'), then
 %% evaluated with its bindings.
 run_test(Test) ->
-    Parse = #{optional_syntax => true, macros => not flag(Test, <<"disable_macros">>)},
+    Extensions = [
+        bindings,
+        block,
+        comprehensions,
+        encoders,
+        lists,
+        math,
+        network,
+        optional,
+        protos,
+        sets,
+        strings
+    ],
+    Parse = #{
+        optional_syntax => true,
+        macros => not flag(Test, <<"disable_macros">>),
+        extensions => Extensions
+    },
     Env0 = #{
         parse => Parse,
         container => text(Test, <<"container">>),
         provider => provider(),
-        extensions => [strings, optional]
+        extensions => Extensions
     },
     Env =
         case flag(Test, <<"disable_check">>) of

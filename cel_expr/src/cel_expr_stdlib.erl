@@ -619,6 +619,10 @@ to_string({timestamp, T}) ->
     cel_expr_time:format_timestamp(T);
 to_string({duration, D}) ->
     cel_expr_time:format_duration(D);
+to_string({ip, _} = A) ->
+    cel_expr_ext_network:format(A);
+to_string({cidr, _, _} = A) ->
+    cel_expr_ext_network:format(A);
 to_string(A) ->
     case cel_expr_value:is_double(A) of
         true -> cel_expr_value:format_double(A, 6);

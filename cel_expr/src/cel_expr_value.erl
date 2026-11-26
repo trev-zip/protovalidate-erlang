@@ -16,6 +16,7 @@
 %% | `type' | `{type, Name}' |
 %% | a message | `{message, TypeName, Raw}', read by a {@link cel_expr_provider} |
 %% | `optional_type' (the optional extension) | `{optional, Value}', or `optional_none' |
+%% | `net.IP' and `net.CIDR' (the network extension) | see {@link cel_expr_ext_network} |
 -module(cel_expr_value).
 
 -export([
@@ -55,7 +56,9 @@
     | {type, binary()}
     | {message, binary(), term()}
     | {optional, value()}
-    | optional_none.
+    | optional_none
+    | {ip, cel_expr_ext_network:address()}
+    | {cidr, cel_expr_ext_network:address(), non_neg_integer()}.
 
 -define(INT64_MIN, -16#8000000000000000).
 -define(INT64_MAX, 16#7FFFFFFFFFFFFFFF).
@@ -80,7 +83,9 @@ type_name({duration, _}) -> <<"google.protobuf.Duration">>;
 type_name({type, _}) -> <<"type">>;
 type_name({message, Name, _}) -> Name;
 type_name({optional, _}) -> <<"optional_type">>;
-type_name(optional_none) -> <<"optional_type">>.
+type_name(optional_none) -> <<"optional_type">>;
+type_name({ip, _}) -> <<"net.IP">>;
+type_name({cidr, _, _}) -> <<"net.CIDR">>.
 
 %% @doc A value's type, as a value.
 -spec type(value()) -> {type, binary()}.

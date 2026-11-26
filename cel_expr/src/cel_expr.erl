@@ -29,10 +29,17 @@
 %% Without declarations, names and functions are resolved as the
 %% expression is evaluated.
 %%
-%% Extension libraries are opt-in: `extensions => [strings, optional]' adds
-%% the strings extension ({@link cel_expr_ext_strings}) and optional types
+%% Extension libraries are opt-in, as cel-go's are, at their latest
+%% versions: `extensions => [strings, optional]' adds the strings extension
+%% ({@link cel_expr_ext_strings}) and optional types
 %% ({@link cel_expr_ext_optional}), which bring their syntax (`a.?b',
-%% `a[?b]', `[?x]', `{?k: v}') with them.
+%% `a[?b]', `[?x]', `{?k: v}') with them. The others are `bindings'
+%% (`cel.bind', and `cel.@block'), `comprehensions' (two-variable
+%% comprehensions), `encoders' ({@link cel_expr_ext_encoders}), `lists'
+%% ({@link cel_expr_ext_lists}), `math' ({@link cel_expr_ext_math}),
+%% `network' ({@link cel_expr_ext_network}), `protos' (`proto.getExt' and
+%% `proto.hasExt'), `sets' ({@link cel_expr_ext_sets}), and `block', the
+%% test-only macros cel-go's conformance tests write `cel.@block' with.
 -module(cel_expr).
 
 -export([parse/1, parse/2, format_error/2, check/2, compile/1, compile/2, eval/2, error/1]).
@@ -95,12 +102,13 @@ compile(Source) ->
 %% @doc Compiles the CEL expression `Source' for evaluation in `Env'.
 -spec compile(unicode:chardata(), env()) -> {ok, program()} | {error, [parse_error()]}.
 compile(Source, Env) ->
-    %% The optional extension comes with its syntax.
-    ParseOptions =
-        case lists:member(optional, maps:get(extensions, Env, [])) of
-            true -> maps:merge(#{optional_syntax => true}, maps:get(parse, Env, #{}));
-            false -> maps:get(parse, Env, #{})
-        end,
+    %% Extensions come with their macros, and the optional extension with
+    %% its syntax.
+    Extensions = maps:get(extensions, Env, []),
+    ParseOptions = maps:merge(
+        #{extensions => Extensions, optional_syntax => lists:member(optional, Extensions)},
+        maps:get(parse, Env, #{})
+    ),
     case parse(Source, ParseOptions) of
         {ok, Ast} when is_map_key(variables, Env) ->
             case check(Ast, Env) of

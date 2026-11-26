@@ -40,7 +40,11 @@
     types = #{} :: #{cel_expr_ast:id() => cel_expr_types:type()},
     mapping = #{} :: cel_expr_types:mapping(),
     counter = 0 :: non_neg_integer(),
-    errors = [] :: [{cel_expr_ast:id(), binary()}]
+    errors = [] :: [{cel_expr_ast:id(), binary()}],
+    %% Whether `cel.@block' binds its slots (the bindings extension).
+    block = false :: boolean(),
+    %% Whether `net.IP' and `net.CIDR' name types (the network extension).
+    network = false :: boolean()
 }).
 
 %% @doc Checks a parsed expression.
@@ -49,8 +53,7 @@ check(#{expr := Expr, source_info := SourceInfo}, Env) ->
     Extensions = maps:get(extensions, Env, []),
     Overloads =
         cel_expr_decls:standard() ++
-            lists:append([cel_expr_decls:strings() || lists:member(strings, Extensions)]) ++
-            lists:append([cel_expr_decls:optional() || lists:member(optional, Extensions)]) ++
+            lists:append([cel_expr_decls:extension(X) || X <- lists:usort(Extensions)]) ++
             maps:get(functions, Env, []),
     Functions = lists:foldl(
         fun({Name, _, _, _} = O, Acc) ->
@@ -63,7 +66,9 @@ check(#{expr := Expr, source_info := SourceInfo}, Env) ->
         variables = maps:get(variables, Env),
         functions = Functions,
         container = maps:get(container, Env, <<>>),
-        provider = maps:get(provider, Env, undefined)
+        provider = maps:get(provider, Env, undefined),
+        block = lists:member(bindings, Extensions),
+        network = lists:member(network, Extensions)
     },
     C = visit(Expr, C0),
     case C#c.errors of
@@ -118,6 +123,11 @@ visit({select, Id, Operand, Field, TestOnly} = Expr, C0) ->
 visit({call, Id, undefined, <<"_?._">>, [Operand, {const, _, {string, Field}}]}, C0) ->
     {Type, C1} = select_field(Id, Operand, Field, true, C0),
     set(Id, cel_expr_types:substitute(C1#c.mapping, Type, false), C1);
+visit(
+    {call, Id, undefined, <<"cel.@block">>, [{list, ListId, Slots, []}, Body]},
+    #c{block = true} = C0
+) ->
+    block(Id, ListId, Slots, Body, C0);
 visit({call, Id, _, <<"_?._">>, _}, C) ->
     set(Id, error, error_at(Id, <<"unsupported optional field selection">>, C));
 visit({call, Id, Target, Name, Args}, C0) ->
@@ -228,10 +238,12 @@ first([F | Rest]) ->
     end.
 
 %% A global identifier: a variable, a type, or an enum value.
-global(Name, #c{variables = Variables, provider = Provider}) ->
+global(Name, #c{variables = Variables, provider = Provider, network = Network}) ->
     case maps:find(Name, Variables) of
         {ok, _} = Found ->
             Found;
+        error when Network, (Name =:= <<"net.IP">> orelse Name =:= <<"net.CIDR">>) ->
+            {ok, {type, {opaque, Name, []}}};
         error ->
             case cel_expr_decls:type_ident(Name) of
                 {ok, Type} ->
@@ -588,6 +600,25 @@ comprehension(Id, Comp, C0) ->
     set(Id, cel_expr_types:substitute(C6#c.mapping, type_of(Result, C6), false), C6#c{
         scopes = Outer
     }).
+
+%%% Blocks
+
+%% `cel.@block([s0, s1, ...], e)': the type of `e' with `@index0',
+%% `@index1', ... of the slots' types, each slot seeing those before it.
+block(Id, ListId, Slots, Body, C0) ->
+    Outer = C0#c.scopes,
+    C1 = lists:foldl(
+        fun({I, Slot}, C) ->
+            C2 = visit(Slot, C),
+            Name = <<"@index", (integer_to_binary(I))/binary>>,
+            C2#c{scopes = [#{Name => type_of(Slot, C2)} | C2#c.scopes]}
+        end,
+        C0,
+        lists:enumerate(0, Slots)
+    ),
+    C2 = set(ListId, {list, dyn}, visit(Body, C1)),
+    Type = cel_expr_types:substitute(C2#c.mapping, type_of(Body, C2), false),
+    set(Id, Type, C2#c{scopes = Outer}).
 
 %%% State
 
