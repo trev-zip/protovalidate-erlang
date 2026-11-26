@@ -39,6 +39,17 @@ comprehension_shadowing_test() ->
     ?assertEqual({ok, [2, 3]}, eval(<<"[1, 2].map(x, x + 1)">>, #{<<"x">> => 100})),
     ?assertEqual({ok, [100, 100]}, eval(<<"[1, 2].map(x, .x)">>, #{<<"x">> => 100})).
 
+constants_test() ->
+    {ok, Program} = cel_expr:compile(
+        <<"size(this) >= rules.min && this.matches(rules.pattern)">>,
+        #{constants => #{<<"rules">> => #{<<"min">> => 2, <<"pattern">> => <<"^a">>}}}
+    ),
+    ?assertEqual({ok, true}, cel_expr:eval(Program, #{<<"this">> => <<"abc">>})),
+    ?assertEqual({ok, false}, cel_expr:eval(Program, #{<<"this">> => <<"a">>})),
+    %% Comprehension variables shadow constants.
+    {ok, Shadow} = cel_expr:compile(<<"[1].map(rules, rules)">>, #{constants => #{<<"rules">> => 2}}),
+    ?assertEqual({ok, [1]}, cel_expr:eval(Shadow, #{})).
+
 %%% Errors
 
 lazy_constant_errors_test() ->
@@ -71,7 +82,11 @@ regex_test_() ->
             eval(<<"'a'.matches(p)">>, #{<<"p">> => <<"a++">>})
         ),
         %% An escaped backslash before a digit is not a backreference.
-        ?_assertEqual({ok, true}, eval(<<"'\\\\1'.matches('\\\\\\\\1')">>, #{}))
+        ?_assertEqual({ok, true}, eval(<<"'\\\\1'.matches('\\\\\\\\1')">>, #{})),
+        %% Nothing is special in a character class.
+        ?_assertEqual({ok, true}, eval(<<"'a*+?'.matches('^[*+?a]+$')">>, #{})),
+        ?_assertEqual({ok, true}, eval(<<"']'.matches('[]]')">>, #{})),
+        ?_assertEqual({ok, true}, eval(<<"'(?=x'.matches('[(?=x]+')">>, #{}))
     ].
 
 %%% Functions

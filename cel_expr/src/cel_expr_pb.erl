@@ -20,7 +20,7 @@
 
 -behaviour(cel_expr_provider).
 
--export([provider/1, pool/1, message/3, encode/1]).
+-export([provider/1, pool/1, message/3, encode/1, wire_index/1]).
 -export([field/4, has_field/4, new_message/3, find_type/2, find_enum_value/2, equal/4]).
 
 -export_type([raw/0]).
@@ -67,6 +67,11 @@ message({?MODULE, Pool}, Type, Encoded) ->
 %% @doc The encoding of a message value.
 -spec encode(cel_expr_value:value()) -> binary().
 encode({message, _Type, {pb, Bin, _Index}}) -> Bin.
+
+%% @doc A message value's fields as they are on the wire, by number, for
+%% reading what CEL's view of it hides, such as an `Any''s type URL.
+-spec wire_index(cel_expr_value:value()) -> cel_expr_pb_wire:index().
+wire_index({message, _Type, {pb, _Bin, Index}}) -> Index.
 
 %%% Provider
 

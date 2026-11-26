@@ -30,6 +30,7 @@
 -type env() :: #{
     parse => parse_options(),
     container => binary(),
+    constants => #{binary() => cel_expr_value:value()},
     provider => cel_expr_provider:provider(),
     extensions => [cel_expr_eval:extension()],
     functions => #{{binary(), global | receiver} => cel_expr_eval:function_impl()}

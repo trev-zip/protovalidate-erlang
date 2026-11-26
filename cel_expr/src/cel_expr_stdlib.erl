@@ -387,29 +387,65 @@ regex_error(Pattern, Reason) ->
 
 %% The first construct of a pattern that RE2 does not have, or that means
 %% something else to RE2: lookaround, backreferences, atomic and possessive
-%% groups, recursion, conditionals and the like.
+%% groups, recursion, conditionals and the like. Character classes are
+%% skipped, as these mean nothing special in them.
 unsupported_regex(Pattern) ->
-    Constructs = [
-        "\\(\\?[=!]",
-        "\\(\\?<[=!]",
-        "\\(\\?>",
-        "\\(\\?[|R0-9+&(]",
-        "\\(\\?P[>=]",
-        "\\(\\*",
-        "\\\\[1-9gGkKZXRhHvVNC]",
-        "(?:[*+?}])\\+"
-    ],
-    unsupported_regex(Pattern, Constructs).
+    scan_regex(Pattern, none).
 
-unsupported_regex(_Pattern, []) ->
+%% `Prev' is whether the last token outside a class was a quantifier.
+scan_regex(<<>>, _Prev) ->
     false;
-unsupported_regex(Pattern, [Construct | Rest]) ->
-    %% Escaped backslashes would otherwise hide or fake a construct.
-    Unescaped = re:replace(Pattern, <<"\\\\\\\\">>, <<"__">>, [global, {return, binary}]),
-    case re:run(Unescaped, Construct, [{capture, first, binary}]) of
-        {match, [Found]} -> Found;
-        nomatch -> unsupported_regex(Pattern, Rest)
-    end.
+scan_regex(<<$\\, C, Rest/binary>>, _Prev) ->
+    case (C >= $1 andalso C =< $9) orelse lists:member(C, "gGkKZXRhHvVNC") of
+        true -> <<$\\, C>>;
+        false -> scan_regex(Rest, none)
+    end;
+scan_regex(<<$[, Rest/binary>>, _Prev) ->
+    case skip_class(Rest) of
+        {ok, After} -> scan_regex(After, none);
+        {unsupported, Construct} -> Construct
+    end;
+scan_regex(<<"(?", C, _/binary>> = Bin, _Prev) when
+    C =:= $=; C =:= $!; C =:= $>; C =:= $|; C =:= $R; C =:= $+; C =:= $&; C =:= $(; C >= $0, C =< $9
+->
+    binary:part(Bin, 0, 3);
+scan_regex(<<"(?<", C, _/binary>> = Bin, _Prev) when C =:= $=; C =:= $! ->
+    binary:part(Bin, 0, 4);
+scan_regex(<<"(?P", C, _/binary>> = Bin, _Prev) when C =:= $>; C =:= $= ->
+    binary:part(Bin, 0, 4);
+scan_regex(<<"(*", _/binary>>, _Prev) ->
+    <<"(*">>;
+scan_regex(<<$+, _/binary>>, quantifier) ->
+    <<"possessive quantifier">>;
+scan_regex(<<C, Rest/binary>>, _Prev) when C =:= $*; C =:= $+; C =:= $?; C =:= $} ->
+    scan_regex(Rest, quantifier);
+scan_regex(<<_, Rest/binary>>, _Prev) ->
+    scan_regex(Rest, none).
+
+%% The rest of a pattern after a character class, whose first character,
+%% even after a `^', may be a literal `]'.
+skip_class(<<$^, $], Rest/binary>>) -> class_body(Rest);
+skip_class(<<$^, Rest/binary>>) -> class_body(Rest);
+skip_class(<<$], Rest/binary>>) -> class_body(Rest);
+skip_class(Rest) -> class_body(Rest).
+
+class_body(<<>>) ->
+    {ok, <<>>};
+class_body(<<$], Rest/binary>>) ->
+    {ok, Rest};
+class_body(<<$\\, C, Rest/binary>>) ->
+    case lists:member(C, "hHvVNCX") of
+        true -> {unsupported, <<$\\, C>>};
+        false -> class_body(Rest)
+    end;
+class_body(<<"[:", Rest/binary>>) ->
+    %% A POSIX class, such as [:alpha:].
+    case binary:split(Rest, <<":]">>) of
+        [_, After] -> class_body(After);
+        [_] -> {ok, <<>>}
+    end;
+class_body(<<_, Rest/binary>>) ->
+    class_body(Rest).
 
 match(S, {regex, Compiled}) ->
     case re:run(S, Compiled, [{capture, none}, {match_limit, ?MATCH_LIMIT}, report_errors]) of

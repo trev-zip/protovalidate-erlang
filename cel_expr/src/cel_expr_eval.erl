@@ -26,9 +26,12 @@
 
 %% `container' is the protobuf package or message names are resolved in,
 %% `provider' reads messages, `extensions' adds extension libraries
-%% (`strings'), and `functions' adds or replaces functions.
+%% (`strings'), `functions' adds or replaces functions, and `constants'
+%% binds variables whose values are known when the expression is planned,
+%% which planning folds into it.
 -type env() :: #{
     container => binary(),
+    constants => #{binary() => cel_expr_value:value()},
     provider => cel_expr_provider:provider(),
     extensions => [extension()],
     functions => #{{binary(), cel_expr_stdlib:style()} => function_impl()}
@@ -54,6 +57,7 @@
 
 -record(env, {
     container :: binary(),
+    constants :: #{binary() => cel_expr_value:value()},
     provider :: cel_expr_provider:provider(),
     functions :: #{{binary(), cel_expr_stdlib:style()} => function_impl()},
     ctx :: cel_expr_stdlib:context()
@@ -65,6 +69,7 @@ plan(#{expr := Expr}, Options) ->
     Provider = maps:get(provider, Options, undefined),
     Env = #env{
         container = maps:get(container, Options, <<>>),
+        constants = maps:get(constants, Options, #{}),
         provider = Provider,
         functions = maps:merge(
             lists:foldl(
@@ -235,6 +240,10 @@ parts(_, _Scope, _Acc) ->
 
 %% The name `First.Rest...': the longest prefix that names a variable, a
 %% type or an enum value in the container, with the rest selecting fields.
+qualified(First, Rest, #env{constants = Constants} = Env) when is_map_key(First, Constants) ->
+    lists:foldl(
+        fun(Field, Plan) -> select(Plan, Field, Env) end, {const, map_get(First, Constants)}, Rest
+    );
 qualified(First, Rest, Env) ->
     Absolute = binary:first(First) =:= $.,
     Parts = [string:trim(First, leading, ".") | Rest],
