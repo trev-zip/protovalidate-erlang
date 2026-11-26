@@ -23,8 +23,7 @@ in
   };
 
   # protovalidate's conformance tests, with exact violation messages and compilation errors told
-  # from runtime ones, except where that needs a CEL type checker
-  # (test/conformance_expected_failures.yaml).
+  # from runtime ones.
   conformance = {
     root = ../.;
     files = [
@@ -44,8 +43,7 @@ in
       printf '#!/bin/sh\nexec erl -noshell -pa %s -pa %s -pa %s -run protovalidate_conformance main\n' \
         "$lib/lib/protovalidate/ebin" "$lib/lib/protovalidate/test" "$lib/checkouts/cel_expr/ebin" > executor
       chmod +x executor
-      protovalidate-conformance --strict_message --strict_error \
-        --expected_failures test/conformance_expected_failures.yaml --timeout 600s ./executor
+      protovalidate-conformance --strict_message --strict_error --timeout 600s ./executor
     '';
   };
 

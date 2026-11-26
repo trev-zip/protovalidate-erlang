@@ -117,7 +117,9 @@ build(Type, C0) ->
 build_message(#{options := Options, fields := Fields, oneofs := Oneofs} = Desc, C0) ->
     MessageRules = extension(C0, Options, <<"buf.validate.MessageRules">>),
     Expressions = rules_of(C0, MessageRules),
-    {Cel, C1} = compile_programs(Expressions, #{}, [], C0),
+    {Cel, C1} = compile_programs(
+        Expressions, #{}, #{<<"this">> => {message, maps:get(name, Desc)}}, [], C0
+    ),
     MessageOneofs = message_oneofs(C1, Desc, MessageRules),
     InMessageOneof = lists:append([Names || {message_oneof, Names, _} <- MessageOneofs]),
     RequiredOneofs = [
@@ -220,30 +222,46 @@ build_value(Field, Rules, Ignore, Prefix, Element, C0) ->
             {Empty, C0};
         _ ->
             Value0 = Empty#{ignore_empty => ForItems andalso Ignore =:= ?IGNORE_IF_ZERO_VALUE},
-            {Value1, C1} = field_expressions(Rules, Prefix, Element, Value0, C0),
+            This = this_type(Field, ForItems),
+            {Value1, C1} = field_expressions(Rules, This, Prefix, Element, Value0, C0),
             {Value2, C2} = embedded(Field, ForItems, Element, Value1, C1),
-            {Value3, C3} = standard_rules(Field, Rules, ForItems, Prefix, Element, Value2, C2),
+            {Value3, C3} = standard_rules(
+                Field, Rules, ForItems, This, Prefix, Element, Value2, C2
+            ),
             {Value4, C4} = map_rules(Field, Rules, ForItems, Prefix, Element, Value3, C3),
             repeated_rules(Field, Rules, ForItems, Prefix, Element, Value4, C4)
     end.
 
+%% The type of `this' in a field's rules: the field's, an item's, or a
+%% wrapper's value's.
+this_type(Field, ForItems) ->
+    Items =
+        case ForItems of
+            true -> items;
+            false -> field
+        end,
+    case cel_expr_pb:cel_type(Field, Items) of
+        {wrapper, Primitive} -> Primitive;
+        Type -> Type
+    end.
+
 %% The field's own CEL rules: `cel_expression' and `cel'.
-field_expressions(undefined, _Prefix, _Element, Value, C) ->
+field_expressions(undefined, _This, _Prefix, _Element, Value, C) ->
     {Value, C};
-field_expressions(Rules, Prefix, Element, Value, C0) ->
+field_expressions(Rules, This, Prefix, Element, Value, C0) ->
     Shorthand = [
         #{id => E, message => <<>>, expression => E}
      || E <- get(C0, Rules, <<"cel_expression">>, [])
     ],
     Full = [rule(C0, R) || R <- get(C0, Rules, <<"cel">>, [])],
-    {ShorthandPrograms, C1} = indexed_programs(Shorthand, <<"cel_expression">>, C0),
-    {FullPrograms, C2} = indexed_programs(Full, <<"cel">>, C1),
+    {ShorthandPrograms, C1} = indexed_programs(Shorthand, <<"cel_expression">>, This, C0),
+    {FullPrograms, C2} = indexed_programs(Full, <<"cel">>, This, C1),
     {add_rule({programs, Element, Prefix, ShorthandPrograms ++ FullPrograms}, Value), C2}.
 
 %% Programs whose rule path is the FieldRules field and their index in it.
-indexed_programs(Rules, FieldName, C0) ->
+indexed_programs(Rules, FieldName, This, C0) ->
     Base = rules_element(C0, ?FIELD_RULES, FieldName),
-    {Programs, C1} = compile_programs(Rules, #{}, [], C0),
+    {Programs, C1} = compile_programs(Rules, #{}, #{<<"this">> => This}, [], C0),
     {[P#{path => [Base#{subscript => {index, I}}]} || {I, P} <- lists:enumerate(0, Programs)], C1}.
 
 %% A nested message's own rules.
@@ -258,9 +276,9 @@ embedded(_Field, _ForItems, _Element, Value, C) ->
     {Value, C}.
 
 %% The rules of the type-specific rules message that FieldRules sets.
-standard_rules(_Field, undefined, _ForItems, _Prefix, _Element, Value, C) ->
+standard_rules(_Field, undefined, _ForItems, _This, _Prefix, _Element, Value, C) ->
     {Value, C};
-standard_rules(Field, Rules, ForItems, Prefix, Element, Value, C0) ->
+standard_rules(Field, Rules, ForItems, This, Prefix, Element, Value, C0) ->
     case set_type_rules(C0, Rules) of
         none ->
             {Value, C0};
@@ -270,7 +288,7 @@ standard_rules(Field, Rules, ForItems, Prefix, Element, Value, C0) ->
             TypeRules = get(C0, Rules, Set, undefined),
             SetElement = rules_element(C0, ?FIELD_RULES, Set),
             Value1 = native_rules(Field, Set, TypeRules, Prefix, Element, SetElement, Value, C0),
-            {Programs, C1} = predefined_programs(TypeRules, SetElement, C0),
+            {Programs, C1} = predefined_programs(TypeRules, SetElement, This, C0),
             {add_rule({programs, Element, Prefix, Programs}, Value1), C1}
     end.
 
@@ -367,7 +385,7 @@ native_rules(_Field, _Set, _TypeRules, _Prefix, _Element, _SetElement, Value, _C
 %% The programs of the predefined expressions of each rule set in a
 %% type-specific rules message, in field order, then extensions in number
 %% order, with the message as `rules' and the rule's value as `rule'.
-predefined_programs({message, Type, Raw} = TypeRules, SetElement, C0) ->
+predefined_programs({message, Type, Raw} = TypeRules, SetElement, This, C0) ->
     {ok, #{fields := Fields, by_number := ByNumber}} = cel_expr_pb_descriptor:message(
         C0#c.pool, Type
     ),
@@ -395,8 +413,12 @@ predefined_programs({message, Type, Raw} = TypeRules, SetElement, C0) ->
                     Name = maps:get(full_name, RuleField, maps:get(name, RuleField)),
                     RuleValue = cel_expr_provider:field(C#c.provider, Type, Raw, Name),
                     Constants = #{<<"rules">> => TypeRules, <<"rule">> => RuleValue},
+                    {ok, RuleType} = cel_expr_provider:field_type(C#c.provider, Type, Name),
+                    Vars = #{
+                        <<"this">> => This, <<"rules">> => {message, Type}, <<"rule">> => RuleType
+                    },
                     Path = [SetElement, element(RuleField)],
-                    {Programs, C1} = compile_programs(Predefined, Constants, Path, C),
+                    {Programs, C1} = compile_programs(Predefined, Constants, Vars, Path, C),
                     {Acc ++ Programs, C1}
             end
         end,
@@ -495,18 +517,42 @@ scalar_zero(_) -> 0.
 
 %%% Programs
 
-%% Compiles rules' expressions, with `Constants' bound and each program's
-%% rule path `Path'.
-compile_programs(Rules, Constants, Path, C0) ->
+%% Compiles rules' expressions: type-checked with `Vars', and `now', and
+%% planned with `Constants' bound, with each program's rule path `Path'.
+compile_programs(Rules, Constants, Vars, Path, C0) ->
     lists:mapfoldl(
         fun(#{id := Id, expression := Expression} = Rule, C) ->
             {Ast, C1} = parse(Expression, Id, C),
+            check(Ast, Expression, Id, Vars, C1),
             Program = cel_expr_eval:plan(Ast, (C1#c.env)#{constants => Constants}),
             {Rule#{program => Program, path => Path}, C1}
         end,
         C0,
         Rules
     ).
+
+%% Checks that an expression's types are right, and that it gives a bool
+%% or a string.
+check(Ast, Expression, Id, Vars, #c{env = Env}) ->
+    CheckEnv = Env#{
+        variables => Vars#{<<"now">> => timestamp},
+        function_types => protovalidate_lib:function_types()
+    },
+    case cel_expr:check(Ast, CheckEnv) of
+        {ok, #{output := Output}} ->
+            lists:member(Output, [bool, string, dyn, any, {wrapper, bool}, {wrapper, string}]) orelse
+                compile_error([
+                    "expression ",
+                    Id,
+                    " outputs ",
+                    cel_expr_types:format(Output),
+                    ", wanted either bool or string"
+                ]);
+        {error, [Error | _]} ->
+            compile_error([
+                "failed to compile expression ", Id, ": ", cel_expr:format_error(Expression, Error)
+            ])
+    end.
 
 %% An expression's parse, which each rule field's expressions share.
 parse(Expression, Id, #c{asts = Asts} = C) ->

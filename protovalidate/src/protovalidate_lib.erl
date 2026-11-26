@@ -4,7 +4,7 @@
 %% `startsWith' and `endsWith' on bytes too.
 -module(protovalidate_lib).
 
--export([functions/1]).
+-export([functions/1, function_types/0]).
 
 -define(IS_DOUBLE(D),
     (is_float(D) orelse D =:= nan orelse D =:= infinity orelse D =:= '-infinity')
@@ -29,6 +29,35 @@ functions(Provider) ->
         {<<"contains">>, receiver} => fun contains/1,
         {<<"startsWith">>, receiver} => fun starts_with/1,
         {<<"endsWith">>, receiver} => fun ends_with/1
+    }.
+
+%% @doc The functions' overloads, for the type checker.
+-spec function_types() ->
+    #{{binary(), cel_expr_stdlib:style()} => [{[cel_expr_types:type()], cel_expr_types:type()}]}.
+function_types() ->
+    #{
+        {<<"unique">>, receiver} => [
+            {[{list, T}], bool}
+         || T <- [bool, int, uint, double, string, bytes]
+        ],
+        {<<"getField">>, global} => [{[dyn, string], dyn}],
+        {<<"isNan">>, receiver} => [{[double], bool}],
+        {<<"isInf">>, receiver} => [{[double], bool}, {[double, int], bool}],
+        {<<"isHostname">>, receiver} => [{[string], bool}],
+        {<<"isEmail">>, receiver} => [{[string], bool}],
+        {<<"isIp">>, receiver} => [{[string], bool}, {[string, int], bool}],
+        {<<"isIpPrefix">>, receiver} => [
+            {[string], bool},
+            {[string, int], bool},
+            {[string, bool], bool},
+            {[string, int, bool], bool}
+        ],
+        {<<"isUri">>, receiver} => [{[string], bool}],
+        {<<"isUriRef">>, receiver} => [{[string], bool}],
+        {<<"isHostAndPort">>, receiver} => [{[string, bool], bool}],
+        {<<"contains">>, receiver} => [{[bytes, bytes], bool}],
+        {<<"startsWith">>, receiver} => [{[bytes, bytes], bool}],
+        {<<"endsWith">>, receiver} => [{[bytes, bytes], bool}]
     }.
 
 %% Whether a list's elements are all different. NaN differs even from
