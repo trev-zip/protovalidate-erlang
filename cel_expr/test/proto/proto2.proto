@@ -1,0 +1,19 @@
+syntax = "proto2";
+
+package fixture.proto2;
+
+message Defaults {
+  optional int32 number = 1 [default = 42];
+  optional string text = 2 [default = "hi"];
+  optional bytes data = 3 [default = "\001\377"];
+  optional double ratio = 4 [default = inf];
+  optional Level level = 5;
+  optional Level high = 6 [default = HIGH];
+  repeated int32 expanded = 7;
+  repeated int32 packed = 8 [packed = true];
+}
+
+enum Level {
+  LOW = 3;
+  HIGH = 4;
+}

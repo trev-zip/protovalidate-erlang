@@ -23,6 +23,8 @@ each package is a rebar3 project. `protovalidate` takes `cel_expr` from `_checko
 
 `cel_expr`'s tests include [cel-spec](https://github.com/google/cel-spec)'s conformance tests, read from the directory `CEL_SPEC` names, which the development shell sets to the pinned cel-spec. `cel_expr/test/cel_expr_conformance_failures.eterm` lists the tests that are skipped or must fail, and why; when a change makes one pass, take it off the list
 
+`cel_expr/test/proto/fixtures.binpb` is the descriptor set of the protos beside it; after changing them, run `cel_expr/test/proto/generate.sh`
+
 ```sh
 cd cel_expr # or protovalidate
 rebar3 eunit

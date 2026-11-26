@@ -1,6 +1,7 @@
 %% cel-spec's simple conformance tests (tests/simple/testdata), read from the
-%% directory `CEL_SPEC' names: the Nix build and development shell set it
-%% to the pinned cel-spec.
+%% directory `CEL_SPEC' names, with the messages of its conformance protos
+%% from the FileDescriptorSet `CEL_SPEC_DESCRIPTORS' names: the Nix build and
+%% development shell set both.
 %%
 %% cel_expr_conformance_failures.eterm lists, with why, the tests that are
 %% not run (`{skip, {File, Section, Test}, Reason}': whole files for
@@ -17,7 +18,9 @@
 conformance_test_() ->
     case cases() of
         undefined ->
-            ?debugMsg("CEL_SPEC is not set: skipping cel-spec's conformance tests"),
+            ?debugMsg(
+                "CEL_SPEC or CEL_SPEC_DESCRIPTORS is not set: skipping cel-spec's conformance tests"
+            ),
             [];
         Cases ->
             Entries = expected_failures(),
@@ -47,10 +50,10 @@ check(Key, Test, Entries) ->
 %%% Cases
 
 cases() ->
-    case os:getenv("CEL_SPEC") of
-        false ->
+    case {os:getenv("CEL_SPEC"), os:getenv("CEL_SPEC_DESCRIPTORS")} of
+        {Dir, Descriptors} when Dir =:= false; Descriptors =:= false ->
             undefined;
-        Dir ->
+        {Dir, _} ->
             Files = filelib:wildcard(
                 filename:join([Dir, "tests", "simple", "testdata", "*.textproto"])
             ),
@@ -110,7 +113,7 @@ run(Test) ->
 
 run_test(Test) ->
     Parse = #{optional_syntax => true, macros => not flag(Test, <<"disable_macros">>)},
-    Env = #{parse => Parse, container => text(Test, <<"container">>)},
+    Env = #{parse => Parse, container => text(Test, <<"container">>), provider => provider()},
     Bindings = maps:from_list([
         binding(Entry)
      || {message, Entry} <- cel_expr_textproto:all(<<"bindings">>, Test)
@@ -172,6 +175,8 @@ compare({value, Expected}, {error, Error}) ->
     {fail, {expected, Expected, got_error, Error}}.
 
 %% Values are the same if they are equal and of the same types.
+same({message, Type, _} = A, {message, Type, _} = B) ->
+    cel_expr_value:equal(A, B, provider());
 same(A, B) when is_list(A), is_list(B) ->
     length(A) =:= length(B) andalso lists:all(fun({X, Y}) -> same(X, Y) end, lists:zip(A, B));
 same(A, B) when is_map(A), is_map(B) ->
@@ -240,14 +245,15 @@ object(<<"google.protobuf.ListValue">>, Fields) ->
     [json(V) || {message, V} <- cel_expr_textproto:all(<<"values">>, Fields)];
 object(<<"google.protobuf.Value">>, Fields) ->
     json(Fields);
+object(<<"google.protobuf.Any">>, [{Url, {message, Fields}}]) ->
+    object(type_name(Url), Fields);
 object(<<"google.protobuf.", Name/binary>> = Type, Fields) ->
-    Values = [{F, wkt_field(Name, F, V)} || {F, V} <- Fields],
     case cel_expr_wkt:is_wkt(Type) of
-        true -> cel_expr_wkt:new(Type, Values);
-        false -> throw({unsupported, {message, Type}})
+        true -> cel_expr_wkt:new(Type, [{F, wkt_field(Name, F, V)} || {F, V} <- Fields]);
+        false -> message(Type, Fields)
     end;
-object(Type, _Fields) ->
-    throw({unsupported, {message, Type}}).
+object(Type, Fields) ->
+    message(Type, Fields).
 
 wkt_field(<<"Timestamp">>, _, {word, N}) ->
     binary_to_integer(N);
@@ -295,3 +301,96 @@ json_entry(E) ->
     {string, K} = cel_expr_textproto:get(<<"key">>, E),
     {message, V} = cel_expr_textproto:get(<<"value">>, E),
     #{K => json(V)}.
+
+%%% Messages
+
+%% The conformance protos' provider, read once.
+provider() ->
+    case persistent_term:get(?MODULE, undefined) of
+        undefined ->
+            {ok, Encoded} = file:read_file(os:getenv("CEL_SPEC_DESCRIPTORS")),
+            {ok, Provider} = cel_expr_pb:provider(Encoded),
+            persistent_term:put(?MODULE, Provider),
+            Provider;
+        Provider ->
+            Provider
+    end.
+
+%% A message in the text format as a value, made as an expression makes
+%% one: each field's value as a CEL value, then the provider's message.
+message(Type, Fields) ->
+    {cel_expr_pb, Pool} = provider(),
+    Desc =
+        case cel_expr_pb_descriptor:message(Pool, Type) of
+            {ok, D} -> D;
+            error -> throw({unsupported, {message, Type}})
+        end,
+    Named = [{field(Desc, Name), V} || {Name, V} <- Fields],
+    Grouped = lists:foldl(
+        fun({F, V}, Acc) -> maps:update_with(F, fun(Vs) -> Vs ++ [V] end, [V], Acc) end,
+        #{},
+        Named
+    ),
+    Values = [{maps:get(name, F), field_value(F, Vs)} || F := Vs <- Grouped],
+    case cel_expr_pb:new_message(Pool, Type, Values) of
+        {ok, Message} -> Message;
+        {error, Error} -> throw({unsupported, {message, Type, Error}})
+    end.
+
+%% A field by name: an extension's by its full name (in brackets in the
+%% text format, which the reader drops), and a group's by its type's name.
+field(#{name := Type} = Desc, Name) ->
+    {cel_expr_pb, Pool} = provider(),
+    Extensions = [
+        X#{name => Name}
+     || #{full_name := N} = X <- cel_expr_pb_descriptor:extensions(Pool, Type), N =:= Name
+    ],
+    Lower = string:lowercase(Name),
+    Groups = [F || F <- maps:get(fields, Desc), maps:get(name, F) =:= Lower],
+    case {cel_expr_pb_descriptor:field(Desc, Name), Extensions, Groups} of
+        {{ok, F}, _, _} -> F;
+        {error, [X], _} -> X;
+        {error, [], [F]} -> F;
+        _ -> throw({unsupported, {field, Name}})
+    end.
+
+field_value(#{type := {map, Key, Value}}, Entries) ->
+    maps:from_list([
+        {
+            element_value(Key, cel_expr_textproto:get(<<"key">>, E)),
+            element_value(Value, cel_expr_textproto:get(<<"value">>, E))
+        }
+     || {message, E} <- Entries
+    ]);
+field_value(#{cardinality := repeated} = F, Values) ->
+    [element_value(F, V) || V <- Values];
+field_value(F, Values) ->
+    element_value(F, lists:last(Values)).
+
+element_value(#{type := {message, Type}}, {message, Fields}) ->
+    object(Type, Fields);
+element_value(#{type := {message, Type}}, undefined) ->
+    object(Type, []);
+element_value(#{type := {enum, Name}}, {word, W}) ->
+    {cel_expr_pb, Pool} = provider(),
+    {ok, #{by_name := ByName}} = cel_expr_pb_descriptor:enum(Pool, Name),
+    case maps:find(W, ByName) of
+        {ok, N} -> N;
+        error -> binary_to_integer(W)
+    end;
+element_value(#{type := Type}, Value) ->
+    scalar(Type, Value).
+
+scalar(T, {word, W}) when T =:= double; T =:= float -> double(W);
+scalar(T, {word, W}) when T =:= uint32; T =:= uint64; T =:= fixed32; T =:= fixed64 ->
+    {uint, binary_to_integer(W)};
+scalar(bool, {word, W}) ->
+    W =:= <<"true">> orelse W =:= <<"1">>;
+scalar(string, {string, S}) ->
+    S;
+scalar(bytes, {string, B}) ->
+    {bytes, B};
+scalar(_Int, {word, W}) ->
+    binary_to_integer(W);
+scalar(T, V) ->
+    throw({unsupported, {scalar, T, V}}).

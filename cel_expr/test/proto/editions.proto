@@ -1,0 +1,29 @@
+edition = "2023";
+
+package fixture.editions;
+
+option features.field_presence = IMPLICIT;
+
+message Defaults {
+  // Implicit, from the file.
+  int32 implicit = 1;
+  // Explicit, from the field.
+  int32 explicit = 2 [features.field_presence = EXPLICIT];
+  // Packed by default in editions.
+  repeated int32 packed = 3;
+  repeated int32 expanded = 4 [features.repeated_field_encoding = EXPANDED];
+  // A message encoded as a group.
+  Inner delimited = 5 [features.message_encoding = DELIMITED];
+  Inner inner = 6;
+  Closed closed = 7 [features.field_presence = EXPLICIT];
+}
+
+message Inner {
+  string name = 1;
+}
+
+enum Closed {
+  option features.enum_type = CLOSED;
+  CLOSED_FIRST = 1;
+  CLOSED_SECOND = 2;
+}

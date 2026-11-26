@@ -3,6 +3,9 @@
 # Linguist: lock file is generated
 flake.lock linguist-generated=true
 
+# Encoded descriptors, which test/proto/generate.sh generates
+*.binpb binary linguist-generated=true
+
 # Normalize line endings to LF and auto-detect text files
 * text=auto eol=lf
 

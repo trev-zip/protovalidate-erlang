@@ -2,6 +2,8 @@
 {
   lib,
   beamMinimal29Packages,
+  runCommand,
+  protobuf,
   # cel-spec, whose conformance tests the checks run
   celSpec,
   # time zones for the tests, as systems keep them in /usr/share/zoneinfo
@@ -9,8 +11,18 @@
 }:
 let
   inherit (beamMinimal29Packages) buildRebar3;
+
+  # The FileDescriptorSet of cel-spec's conformance protos, whose messages the conformance tests
+  # use.
+  celSpecDescriptors =
+    runCommand "cel-spec-descriptors.binpb" { nativeBuildInputs = [ protobuf ]; }
+      ''
+        protoc --include_imports --descriptor_set_out=$out -I ${celSpec}/proto \
+          ${celSpec}/proto/cel/expr/conformance/proto2/*.proto \
+          ${celSpec}/proto/cel/expr/conformance/proto3/*.proto
+      '';
 in
-buildRebar3 {
+(buildRebar3 {
   name = "cel_expr";
   version = "0.1.0";
 
@@ -30,6 +42,7 @@ buildRebar3 {
     runHook preCheck
     export HOME=$(mktemp -d)
     export CEL_SPEC=${celSpec}
+    export CEL_SPEC_DESCRIPTORS=${celSpecDescriptors}
     export TZDIR=${tzdata}/share/zoneinfo
     rebar3 eunit
     rebar3 xref
@@ -43,4 +56,12 @@ buildRebar3 {
     homepage = "https://trev.zip/llc/protovalidate-erlang/src/branch/main/cel_expr";
     downloadPage = "https://trev.zip/llc/protovalidate-erlang/releases";
   };
-}
+}).overrideAttrs
+  # buildRebar3 sets passthru itself. The development shell points the tests at the descriptors.
+  (
+    previous: {
+      passthru = previous.passthru // {
+        inherit celSpecDescriptors;
+      };
+    }
+  )

@@ -7,7 +7,7 @@
 protovalidate and CEL for Erlang, Elixir and Gleam
 
 > [!WARNING]
-> very early work in progress: `cel_expr` parses and evaluates expressions, but has no type checker, extension libraries or protobuf message support yet, and `protovalidate` does nothing yet
+> very early work in progress: `cel_expr` parses and evaluates expressions, with protobuf messages, but has no type checker or extension libraries yet, and `protovalidate` does nothing yet
 
 | package                          | description                                                                                                                |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -19,7 +19,7 @@ protovalidate and CEL for Erlang, Elixir and Gleam
 ## design
 
 - **runtime rules**: `protovalidate` reads the rules from message descriptors at runtime, as protovalidate-go, -java and -python do, rather than generating code. it compiles a message type's rules once, the first time it sees the type, and reuses the result for every message of that type
-- **gpb maps**: messages are the maps [gpb](https://github.com/tomas-abrahamsson/gpb) decodes into, which TrevRPC's generated code uses, and violations are the maps gpb decodes `buf.validate.Violation` into
+- **encoded messages**: messages are read from their encoding, described by a `FileDescriptorSet`, so any protobuf library's messages can be validated: TrevRPC hands validators each request's bytes. a message's fields are indexed in one pass and decoded only when a rule reads them. violations are the maps [gpb](https://github.com/tomas-abrahamsson/gpb) decodes `buf.validate.Violation` into, which TrevRPC's runtime reads
 - **regular expressions**: `matches()` runs on OTP's `re` by default. CEL specifies RE2 syntax, so patterns `re` can't run with the same meaning are refused when they compile. an application can opt in to the [re2](https://hex.pm/packages/re2) NIF instead, for exact RE2 semantics and linear-time matching
 - **conformance**: `cel_expr` is tested against [cel-spec](https://github.com/google/cel-spec)'s conformance tests, and `protovalidate` against [protovalidate](https://github.com/bufbuild/protovalidate)'s conformance suite. the parser is also tested against cel-go's parser tests, which `cel_expr/test/cel_go_parser_cases.eterm` holds under cel-go's Apache-2.0 license
 - **Elixir and Gleam**: both can call the Erlang API directly. thin idiomatic wrappers come later

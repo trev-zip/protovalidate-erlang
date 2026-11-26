@@ -39,14 +39,21 @@
         devShells = {
           default = pkgs.mkShell {
             shellHook = pkgs.trev.shellhook.ref;
-            # cel_expr's conformance tests read cel-spec from here
-            env.CEL_SPEC = "${cel-spec}";
+            # cel_expr's conformance tests read cel-spec, and its protos' descriptors, from here
+            env = {
+              CEL_SPEC = "${cel-spec}";
+              CEL_SPEC_DESCRIPTORS = "${self.packages.${system}.cel_expr.celSpecDescriptors}";
+            };
             packages = with pkgs; [
               # erlang
               beamMinimal29Packages.erlang
               beamMinimal29Packages.rebar3
               erlfmt
               erlang-language-platform
+
+              # protobuf
+              protobuf
+              buf
 
               vscode-json-languageserver # json
               yaml-language-server # yaml
@@ -101,6 +108,7 @@
         formatter = pkgs.treefmt.withConfig {
           configFile = ./treefmt.toml;
           runtimeInputs = with pkgs; [
+            buf
             erlfmt
             nixfmt
             oxfmt

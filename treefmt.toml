@@ -13,3 +13,9 @@ includes = ["*.json", "*.jsonc", "*.yaml", "*.toml", "*.md"]
 command = "erlfmt"
 options = ["--write"]
 includes = ["*.erl", "*.hrl", "*.app.src", "rebar.config"]
+
+[formatter.buf]
+command = "buf"
+options = ["format", "--write"]
+includes = ["*.proto"]
+no-positional-arg-support = true

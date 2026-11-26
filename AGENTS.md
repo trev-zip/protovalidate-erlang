@@ -19,7 +19,7 @@ protovalidate and CEL for Erlang, with Elixir and Gleam on top later. It is a VE
 - `cel_expr/` is the CEL implementation (Hex `cel_expr`; `cel` is taken by an unrelated Gleam package). It is meant to be used on its own, so it must not depend on protovalidate.
 - `protovalidate/` is protovalidate on `cel_expr`, which it takes from `_checkouts` locally and in its Nix build.
 - Rules are read from descriptors at runtime, compiled once per message type and reused. No code generation.
-- Messages are gpb maps; violations are the maps gpb decodes `buf.validate.Violation` into, which TrevRPC's `trevrpc_violations` reads and writes.
+- Messages are read from their wire encoding with a `FileDescriptorSet` (`cel_expr_pb`), not from gpb terms, so that every protobuf library's messages (gpb maps, records for Gleam) work; TrevRPC's validators get each request's bytes. Violations are the maps gpb decodes `buf.validate.Violation` into, which TrevRPC's `trevrpc_violations` reads and writes.
 - gpb represents NaN and infinities as the atoms `nan`, `infinity` and `'-infinity'`, and Erlang integers never overflow: CEL's double and int64/uint64 semantics must be implemented explicitly.
 - Regular expressions use OTP's `re` by default and refuse patterns it cannot run with RE2's meaning; the `re2` NIF is opt-in.
 - The TrevRPC adapter lives in the TrevRPC repository, not here.

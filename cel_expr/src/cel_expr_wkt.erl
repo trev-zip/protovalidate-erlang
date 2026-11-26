@@ -61,9 +61,12 @@ new_wkt(<<"UInt64Value">>, Fields) ->
     wrapper(Fields, {uint, 0}, fun is_uint/1);
 new_wkt(<<"Timestamp">>, Fields) ->
     {Seconds, Nanos} = seconds_and_nanos(Fields),
+    Nanos >= 0 andalso Nanos < 1000000000 orelse range_error(<<"Timestamp">>),
     cel_expr_time:timestamp(Seconds * 1000000000 + Nanos);
 new_wkt(<<"Duration">>, Fields) ->
     {Seconds, Nanos} = seconds_and_nanos(Fields),
+    %% The nanos are within a second, with the seconds' sign.
+    abs(Nanos) < 1000000000 andalso (Seconds * Nanos >= 0) orelse range_error(<<"Duration">>),
     cel_expr_time:duration(Seconds * 1000000000 + Nanos);
 new_wkt(<<"Struct">>, Fields) ->
     case Fields of
