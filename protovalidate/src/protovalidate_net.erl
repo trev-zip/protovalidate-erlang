@@ -1,6 +1,10 @@
 %% @doc The network address checks of protovalidate's CEL functions
 %% (`isHostname', `isEmail', `isIp', `isIpPrefix', `isHostAndPort'), as
 %% protovalidate-go implements them.
+%%
+%% Ported from protovalidate-go (internal/rules), Copyright Buf
+%% Technologies, Inc., licensed under the Apache License, Version 2.0:
+%% https://www.apache.org/licenses/LICENSE-2.0
 -module(protovalidate_net).
 
 -export([is_hostname/1, is_email/1, is_ip/2, is_ip_prefix/3, is_host_and_port/2]).

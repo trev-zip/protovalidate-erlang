@@ -5,6 +5,10 @@
 %% what it does: each rule takes the parser's state, the string and the
 %% position in it, and gives whether it matched and the state after,
 %% including where a rule that failed left the position.
+%%
+%% Ported from protovalidate-go (internal/rules), Copyright Buf
+%% Technologies, Inc., licensed under the Apache License, Version 2.0:
+%% https://www.apache.org/licenses/LICENSE-2.0
 -module(protovalidate_uri).
 
 -export([is_uri/1, is_uri_ref/1]).
