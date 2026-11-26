@@ -59,6 +59,10 @@
               erlfmt
               erlang-language-platform
 
+              # gleam and elixir bindings
+              gleam
+              beamMinimal29Packages.elixir
+
               # protobuf
               protobuf
               buf
@@ -121,6 +125,8 @@
           runtimeInputs = with pkgs; [
             buf
             erlfmt
+            gleam
+            beamMinimal29Packages.elixir
             nixfmt
             oxfmt
           ];
@@ -138,6 +144,11 @@
             protovalidate = pkgs.trev.libs.callChecks ./protovalidate {
               inherit self;
               protovalidateSrc = protovalidate;
+            };
+
+            # Elixir calls the packages' Erlang modules directly: a Mix project that does.
+            elixir = pkgs.callPackage ./elixir {
+              inherit (self.packages.${system}) cel_expr protovalidate;
             };
 
             nix = {
@@ -177,12 +188,13 @@
 
             config = {
               root = ./.;
+              # Gleam writes its manifests.
               filter =
                 file:
                 file.hasExt "json"
                 || file.hasExt "jsonc"
                 || file.hasExt "yaml"
-                || file.hasExt "toml"
+                || (file.hasExt "toml" && file.name != "manifest.toml")
                 || file.hasExt "md";
               packages = with pkgs; [
                 oxfmt

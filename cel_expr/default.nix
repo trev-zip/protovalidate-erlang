@@ -2,6 +2,7 @@
 {
   lib,
   beamMinimal29Packages,
+  callPackage,
   runCommand,
   protobuf,
   # cel-spec, whose conformance tests the checks run
@@ -32,7 +33,9 @@ in
       lib.fileset.unions [
         ./checks.nix
         ./default.nix
+        ./gleam.nix
         (lib.fileset.maybeMissing ./_build)
+        (lib.fileset.maybeMissing ./build)
       ]
     );
   };
@@ -58,10 +61,12 @@ in
   };
 }).overrideAttrs
   # buildRebar3 sets passthru itself. The development shell points the tests at the descriptors.
+  # gleam is the same package built and tested by Gleam, as gleam publish builds it for Hex.
   (
     previous: {
       passthru = previous.passthru // {
         inherit celSpecDescriptors;
+        gleam = callPackage ./gleam.nix { inherit (previous) version; };
       };
     }
   )

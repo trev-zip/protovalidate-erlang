@@ -2,13 +2,14 @@
 {
   lib,
   beamMinimal29Packages,
+  callPackage,
   # The cel_expr package next door (../cel_expr), a dependency rebar3 takes from _checkouts.
   cel_expr,
 }:
 let
   inherit (beamMinimal29Packages) buildRebar3;
 in
-buildRebar3 {
+(buildRebar3 {
   name = "protovalidate";
   version = "0.1.0";
 
@@ -18,7 +19,9 @@ buildRebar3 {
       lib.fileset.unions [
         ./checks.nix
         ./default.nix
+        ./gleam.nix
         (lib.fileset.maybeMissing ./_build)
+        (lib.fileset.maybeMissing ./build)
         # links for local builds; the build copies what they link
         ./_checkouts
       ]
@@ -47,4 +50,13 @@ buildRebar3 {
     homepage = "https://trev.zip/llc/protovalidate-erlang/src/branch/main/protovalidate";
     downloadPage = "https://trev.zip/llc/protovalidate-erlang/releases";
   };
-}
+}).overrideAttrs
+  # buildRebar3 sets passthru itself. gleam is the same package built and tested by Gleam, as gleam
+  # publish builds it for Hex.
+  (
+    previous: {
+      passthru = previous.passthru // {
+        gleam = callPackage ./gleam.nix { inherit (previous) version; };
+      };
+    }
+  )

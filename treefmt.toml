@@ -8,6 +8,8 @@ includes = ["*.nix"]
 command = "oxfmt"
 options = ["--write"]
 includes = ["*.json", "*.jsonc", "*.yaml", "*.toml", "*.md"]
+# Gleam writes its manifests.
+excludes = ["**/manifest.toml"]
 
 [formatter.erlfmt]
 command = "erlfmt"
@@ -19,3 +21,13 @@ command = "buf"
 options = ["format", "--write"]
 includes = ["*.proto"]
 no-positional-arg-support = true
+
+[formatter.gleam]
+command = "gleam"
+options = ["format"]
+includes = ["*.gleam"]
+
+[formatter.mix]
+command = "mix"
+options = ["format"]
+includes = ["*.ex", "*.exs"]

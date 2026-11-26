@@ -1,0 +1,23 @@
+# The one Hex package for Erlang and Gleam, as in TrevRPC: gleam publish ships
+# the Erlang modules, the Gleam binding in src/cel_expr/, and the Erlang that
+# Gleam compiles it to, so rebar3 and mix build the package without Gleam.
+name = "cel_expr"
+version = "0.1.0"
+description = "Common Expression Language (CEL) for Erlang, Elixir and Gleam"
+licences = ["MIT"]
+target = "erlang"
+
+[repository]
+type = "forgejo"
+host = "https://trev.zip"
+user = "llc"
+repo = "protovalidate-erlang"
+path = "cel_expr"
+
+[dependencies]
+# The Gleam binding's Option, Dict and Dynamic. The Erlang modules do not use
+# it, so rebar.config leaves it out.
+gleam_stdlib = ">= 0.44.0 and < 2.0.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

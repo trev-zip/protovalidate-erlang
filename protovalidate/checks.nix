@@ -3,6 +3,7 @@
   beamMinimal29Packages,
   buf,
   erlfmt,
+  gleam,
   protobuf,
   self,
   stdenv,
@@ -16,11 +17,18 @@ in
 {
   lint = {
     src = packages.protovalidate;
-    packages = [ erlfmt ];
+    packages = [
+      erlfmt
+      gleam
+    ];
     script = ''
       erlfmt --check rebar.config 'src/**/*.{erl,hrl,app.src}' 'test/**/*.{erl,hrl}'
+      gleam format --check src test
     '';
   };
+
+  # protovalidate as Gleam builds and publishes it: the binding's tests.
+  gleam = packages.protovalidate.gleam;
 
   # protovalidate's conformance tests, with exact violation messages and compilation errors told
   # from runtime ones.

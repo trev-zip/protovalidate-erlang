@@ -21,3 +21,6 @@
 _build/
 erl_crash.dump
 rebar3.crashdump
+
+# gleam
+build/

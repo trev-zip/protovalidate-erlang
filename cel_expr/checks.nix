@@ -2,6 +2,7 @@
 {
   buf,
   erlfmt,
+  gleam,
   protobuf,
   self,
   stdenv,
@@ -13,11 +14,18 @@ in
 {
   lint = {
     src = packages.cel_expr;
-    packages = [ erlfmt ];
+    packages = [
+      erlfmt
+      gleam
+    ];
     script = ''
       erlfmt --check rebar.config 'src/**/*.{erl,hrl,app.src}' 'test/**/*.{erl,hrl}'
+      gleam format --check src test
     '';
   };
+
+  # cel_expr as Gleam builds and publishes it: the binding's tests.
+  gleam = packages.cel_expr.gleam;
 
   # The tests' descriptors are what test/proto/generate.sh makes of its protos, which are
   # formatted.

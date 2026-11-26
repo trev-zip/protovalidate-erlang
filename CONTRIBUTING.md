@@ -32,6 +32,19 @@ rebar3 xref
 rebar3 dialyzer
 ```
 
+each package is also a Gleam project, whose typed binding is in `src/<package>/`, with an Erlang module (`<package>_gleam_ffi`) beside it. `gleam test` runs the binding's tests, `test/<package>_test.gleam`, and only those: rebar3 runs the eunit tests
+
+```sh
+cd cel_expr # or protovalidate
+gleam test
+```
+
+`elixir/` is a Mix project whose tests call the packages from Elixir
+
+```sh
+elixir/test.sh
+```
+
 ### format
 
 ```sh
