@@ -24,6 +24,15 @@ in
     '';
   };
 
+  # The package's tests, the conformance tests among them, with matches() run on RE2, through the
+  # re2 package.
+  re2 = packages.cel_expr.overrideAttrs {
+    preCheck = ''
+      export ERL_LIBS=${packages.erlang-re2}/lib/erlang/lib
+      export CEL_EXPR_REGEX=re2
+    '';
+  };
+
   # cel_expr as Gleam builds and publishes it: the binding's tests.
   gleam = packages.cel_expr.gleam;
 

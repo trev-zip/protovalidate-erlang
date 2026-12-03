@@ -58,6 +58,24 @@ pub fn check(descriptor_set: BitArray, encoded: BitArray) -> String {
 }
 ```
 
+## Regular expressions
+
+`string.pattern` rules, and rules' `matches()` calls, run on OTP's `re` by default, which refuses patterns it would run with another meaning than RE2's and fails matches that backtrack too far (see [`cel_expr`](https://hex.pm/packages/cel_expr)'s README). As patterns often match what a peer sends, running them on RE2 itself, in time linear in the subject, is worth a NIF: depend on the [re2](https://hex.pm/packages/re2) package too, and choose it when making the validator.
+
+```erlang
+{ok, Validator} = protovalidate:new(DescriptorSet, #{regex => re2}).
+```
+
+```elixir
+{:ok, validator} = :protovalidate.new(descriptor_set, %{regex: :re2})
+```
+
+```gleam
+let assert Ok(validator) = validator.new_with_regex(descriptor_set, env.Re2)
+```
+
+Without the re2 package, making such a validator fails, with an error that says so.
+
 ## License
 
 MIT. The address and URI checks are ported from protovalidate-go's, under its Apache-2.0 license.

@@ -50,6 +50,18 @@ pub type Extension {
   Strings
 }
 
+/// What runs `matches`, whose patterns have RE2's syntax.
+pub type Regex {
+  /// OTP's `re`, the default, which refuses patterns it would run with
+  /// another meaning than RE2's, such as lookarounds and backreferences,
+  /// and fails matches that backtrack too far.
+  Re
+  /// RE2 itself, with its exact meaning and in time linear in the subject,
+  /// through the NIF of the `re2` package, which an application that wants
+  /// it depends on. Without it, compiling fails.
+  Re2
+}
+
 /// How a function is called: `f(x)`, or `x.f()`, whose receiver is its
 /// first argument.
 pub type Style {
@@ -78,6 +90,7 @@ pub opaque type Env {
     extensions: List(Extension),
     provider: Option(Provider),
     functions: List(#(String, Style, List(Overload), Implementation)),
+    regex: Regex,
   )
 }
 
@@ -91,6 +104,7 @@ pub fn new() -> Env {
     extensions: [],
     provider: None,
     functions: [],
+    regex: Re,
   )
 }
 
@@ -122,6 +136,11 @@ pub fn container(env: Env, container: String) -> Env {
 /// The provider of the protobuf messages expressions read and make.
 pub fn provider(env: Env, provider: Provider) -> Env {
   Env(..env, provider: Some(provider))
+}
+
+/// What runs `matches`: `Re` unless this says otherwise.
+pub fn regex(env: Env, regex: Regex) -> Env {
+  Env(..env, regex: regex)
 }
 
 /// Adds extension libraries.

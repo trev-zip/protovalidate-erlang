@@ -15,7 +15,13 @@
 ////   Error(_) -> "rules that cannot be checked"
 //// }
 //// ```
+////
+//// Patterns run on OTP's `re` unless a validator says otherwise: as they
+//// often match what a peer sends, `new_with_regex(descriptor_set, env.Re2)`
+//// runs them on RE2, in time linear in what they match, through the `re2`
+//// package, which an application that wants it depends on.
 
+import cel_expr/env.{type Regex}
 import cel_expr/pb.{type Provider}
 import protovalidate/violation.{type Violation}
 
@@ -40,10 +46,27 @@ pub type Error {
 @external(erlang, "protovalidate", "new")
 pub fn new(descriptor_set: BitArray) -> Result(Validator, String)
 
+/// A validator of the types in an encoded `FileDescriptorSet`, whose
+/// patterns run on `regex`. `env.Re2` needs the `re2` package, without
+/// which this fails.
+@external(erlang, "protovalidate_gleam_ffi", "new_with_regex")
+pub fn new_with_regex(
+  descriptor_set: BitArray,
+  regex: Regex,
+) -> Result(Validator, String)
+
 /// A validator of a provider's types, which shares its descriptors with
 /// the CEL environments it gives messages to.
 @external(erlang, "protovalidate_gleam_ffi", "from_provider")
 pub fn from_provider(provider: Provider) -> Validator
+
+/// A validator of a provider's types, whose patterns run on `regex`, as
+/// `new_with_regex`'s do.
+@external(erlang, "protovalidate_gleam_ffi", "new_with_regex")
+pub fn from_provider_with_regex(
+  provider: Provider,
+  regex: Regex,
+) -> Result(Validator, String)
 
 /// Compiles the rules of the message type `type_name`, such as
 /// `example.v1.User`, and of the types it contains.

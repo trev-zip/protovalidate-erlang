@@ -79,6 +79,18 @@ Messages are read from their encoding with the descriptors of an encoded `FileDe
 {ok, true} = cel_expr:eval(Program, #{<<"user">> => User}).
 ```
 
+## Regular expressions
+
+`matches()` takes RE2's syntax. By default it runs on OTP's `re`, which refuses patterns it would run with another meaning, such as lookarounds, backreferences and possessive quantifiers, and fails matches that backtrack too far. For RE2's exact meaning, in time linear in the subject, depend on the [re2](https://hex.pm/packages/re2) package too, a NIF on RE2 (its build fetches RE2 with git and compiles it, so it needs both and a C++ compiler), and choose it in the environment:
+
+| language | dependency                 | environment               |
+| -------- | -------------------------- | ------------------------- |
+| Erlang   | `{deps, [cel_expr, re2]}.` | `#{regex => re2}`         |
+| Elixir   | `{:re2, "~> 1.9"}`         | `%{regex: :re2}`          |
+| Gleam    | `gleam add re2`            | `env.regex(env, env.Re2)` |
+
+`cel_expr` does not depend on re2: without it, an environment that asks for it fails to compile anything, with an error that says so.
+
 ## License
 
 MIT. `test/cel_go_parser_cases.eterm` holds cel-go's parser tests under cel-go's Apache-2.0 license.

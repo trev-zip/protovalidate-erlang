@@ -14,7 +14,7 @@
 %% that have nothing to check, however deep, are left out.
 -module(protovalidate_compiler).
 
--export([compile/2]).
+-export([compile/3]).
 
 -export_type([plans/0, message_plan/0, value_plan/0, program/0]).
 
@@ -81,16 +81,20 @@
 -define(IGNORE_IF_ZERO_VALUE, 1).
 -define(IGNORE_ALWAYS, 3).
 
-%% @doc The plans of the message type `Type' and the types it contains.
--spec compile(cel_expr_provider:provider(), binary()) -> {ok, plans()} | {error, binary()}.
-compile(Provider, Type) ->
+%% @doc The plans of the message type `Type' and the types it contains,
+%% whose `matches' calls run on the `regex' backend.
+-spec compile(cel_expr_provider:provider(), binary(), #{
+    regex := cel_expr_stdlib:regex_backend()
+}) -> {ok, plans()} | {error, binary()}.
+compile(Provider, Type, #{regex := Regex}) ->
     Pool = cel_expr_pb:pool(Provider),
     case cel_expr_pb_descriptor:message(Pool, Type) of
         {ok, _} ->
             Env = #{
                 provider => Provider,
                 extensions => [strings],
-                functions => protovalidate_lib:functions(Provider)
+                functions => protovalidate_lib:functions(Provider),
+                regex => Regex
             },
             C = build(Type, #c{provider = Provider, pool = Pool, env = Env}),
             {ok, prune(C#c.plans)};

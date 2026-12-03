@@ -1,6 +1,6 @@
 //// The Gleam binding: compiling a type's rules, checking messages that
-//// keep and break them, violations as records and as strings, and rules
-//// that cannot be checked.
+//// keep and break them, violations as records and as strings, rules that
+//// cannot be checked, and regular expression backends.
 
 import cel_expr/env
 import cel_expr/pb.{type Provider}
@@ -8,6 +8,7 @@ import cel_expr/program
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/option.{None, Some}
+import gleam/string
 import gleeunit/should
 import protovalidate/validator
 import protovalidate/violation.{FieldPathElement, Violation}
@@ -125,4 +126,30 @@ pub fn runtime_error_test() {
     validator.compile(validator.from_provider(provider), "example.v1.User")
   let assert Error(validator.Runtime(_)) =
     validator.validate(compiled, <<0xFF, 0xFF>>)
+}
+
+pub fn regex_test() {
+  let provider = provider()
+  let assert Ok(descriptors) = read_file("test/proto/fixtures.binpb")
+  let assert Ok(validator) = validator.new_with_regex(descriptors, env.Re)
+  let assert Ok(compiled) = validator.compile(validator, "example.v1.Words")
+  validator.validate(compiled, encode(provider, "example.v1.Words{text: 'a!'}"))
+  |> should.not_equal(Ok(Nil))
+
+  // RE2 runs through the re2 package, which only some builds have: without
+  // it, there is no validator.
+  case validator.from_provider_with_regex(provider, env.Re2) {
+    Ok(validator) -> {
+      let assert Ok(compiled) = validator.compile(validator, "example.v1.Words")
+      validator.validate(
+        compiled,
+        encode(provider, "example.v1.Words{text: 'some words'}"),
+      )
+      |> should.equal(Ok(Nil))
+    }
+    Error(message) ->
+      message
+      |> string.starts_with("the re2 regex backend needs the re2 package")
+      |> should.be_true
+  }
 }

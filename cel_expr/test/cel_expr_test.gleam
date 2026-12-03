@@ -1,6 +1,7 @@
 //// The Gleam binding: compiling in environments, checked and unchecked,
 //// evaluating with activations, every kind of value both ways, custom
-//// functions, extensions, protobuf messages, and errors.
+//// functions, extensions, regular expression backends, protobuf messages,
+//// and errors.
 
 import cel_expr/env
 import cel_expr/pb
@@ -11,6 +12,7 @@ import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
 import gleeunit/should
 
 /// Runs this module's tests. gleeunit.main() would run every module in
@@ -162,6 +164,24 @@ pub fn extensions_test() {
 
   let assert Error(_) =
     program.compile("'a'.upperAscii()", env.new() |> env.checked)
+}
+
+pub fn regex_test() {
+  eval("'abc'.matches('^a.c$')", env.new() |> env.regex(env.Re), [])
+  |> should.equal(Ok(value.Bool(True)))
+
+  // RE2 runs through the re2 package, which only some builds have: without
+  // it, compiling fails.
+  let re2 = env.new() |> env.regex(env.Re2)
+  case program.compile("'abc'.matches('^a.c$')", re2) {
+    Ok(program) ->
+      program.eval(program, dict.new()) |> should.equal(Ok(value.Bool(True)))
+    Error([error]) ->
+      error.message
+      |> string.starts_with("the re2 regex backend needs the re2 package")
+      |> should.be_true
+    Error(_) -> should.fail()
+  }
 }
 
 @external(erlang, "file", "read_file")

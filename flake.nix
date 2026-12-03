@@ -51,6 +51,8 @@
               CEL_SPEC_DESCRIPTORS = "${self.packages.${system}.cel_expr.celSpecDescriptors}";
               # protovalidate/test/proto/generate.sh reads buf/validate/validate.proto from here
               PROTOVALIDATE = "${protovalidate}";
+              # the re2 package, so that CEL_EXPR_REGEX=re2 runs the tests on RE2
+              ERL_LIBS = "${self.packages.${system}.erlang-re2}/lib/erlang/lib";
             };
             packages = with pkgs; [
               # erlang
@@ -115,6 +117,8 @@
         # nix build [#...]
         packages = {
           cel_expr = pkgs.callPackage ./cel_expr { celSpec = cel-spec; };
+          # the re2 package's NIF, for cel_expr's opt-in re2 regex backend
+          erlang-re2 = pkgs.callPackage ./cel_expr/re2.nix { };
           protovalidate-conformance = pkgs.callPackage ./protovalidate/conformance.nix {
             protovalidateSrc = protovalidate;
           };

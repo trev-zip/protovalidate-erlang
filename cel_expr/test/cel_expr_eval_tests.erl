@@ -63,16 +63,20 @@ absorbed_errors_test() ->
     ?assertEqual({ok, true}, eval(<<"[0, 1].exists(x, 2 / x == 2)">>, #{})),
     ?assertEqual({error, <<"divide by zero">>}, eval(<<"[1, 0].all(x, 2 / x > 0)">>, #{})).
 
+%% The regular expression tests run on the backend `CEL_EXPR_REGEX' names,
+%% `re' unless it says `re2', as the conformance tests do.
 regex_test_() ->
     [
         ?_assertEqual({ok, true}, eval(<<"'abc'.matches('^a.c$')">>, #{})),
         ?_assertEqual({ok, true}, eval(<<"matches('abc', 'b')">>, #{})),
         %% `$' matches only at the end, as in RE2.
         ?_assertEqual({ok, false}, eval(<<"'abc\\n'.matches('abc$')">>, #{})),
-        ?_assertMatch(
-            {error, <<"invalid regular expression '(?=a)': unsupported construct (?=">>},
-            eval(<<"'a'.matches('(?=a)')">>, #{})
-        ),
+        %% \d and \w are ASCII, as in RE2; \pL is Unicode.
+        ?_assertEqual({ok, false}, eval(<<"'\\u0663'.matches('^\\\\d$')">>, #{})),
+        ?_assertEqual({ok, false}, eval(<<"'\\u00e9'.matches('^\\\\w$')">>, #{})),
+        ?_assertEqual({ok, true}, eval(<<"'\\u00e9'.matches('^\\\\pL$')">>, #{})),
+        %% Case folding is Unicode's.
+        ?_assertEqual({ok, true}, eval(<<"'\\u017f'.matches('(?i)^s$')">>, #{})),
         ?_assertMatch(
             {error, <<"invalid regular expression", _/binary>>},
             eval(<<"'a'.matches('(a)\\\\1')">>, #{})
@@ -81,13 +85,96 @@ regex_test_() ->
             {error, <<"invalid regular expression", _/binary>>},
             eval(<<"'a'.matches(p)">>, #{<<"p">> => <<"a++">>})
         ),
+        ?_assertMatch(
+            {error, <<"invalid regular expression", _/binary>>},
+            eval(<<"'a'.matches('(?=a)')">>, #{})
+        ),
         %% An escaped backslash before a digit is not a backreference.
         ?_assertEqual({ok, true}, eval(<<"'\\\\1'.matches('\\\\\\\\1')">>, #{})),
         %% Nothing is special in a character class.
         ?_assertEqual({ok, true}, eval(<<"'a*+?'.matches('^[*+?a]+$')">>, #{})),
         ?_assertEqual({ok, true}, eval(<<"']'.matches('[]]')">>, #{})),
         ?_assertEqual({ok, true}, eval(<<"'(?=x'.matches('[(?=x]+')">>, #{}))
+        | backend_regex_tests(regex_backend())
     ].
+
+%% Where re and RE2 differ: re refuses what it would run with another
+%% meaning, and gives up on patterns that backtrack too far, which RE2 runs
+%% in linear time.
+backend_regex_tests(re) ->
+    [
+        ?_assertEqual(
+            {error, <<"invalid regular expression '(?=a)': unsupported construct (?=">>},
+            eval(<<"'a'.matches('(?=a)')">>, #{})
+        ),
+        ?_assertEqual(
+            {error, <<"invalid regular expression '\\v': unsupported construct \\v">>},
+            eval(<<"'\\v'.matches('\\\\v')">>, #{})
+        ),
+        ?_assertEqual(
+            {error, <<"regular expression match limit exceeded">>},
+            eval(<<"s.matches('^(a|a)*$')">>, #{<<"s">> => backtracking_subject()})
+        ),
+        ?_assertEqual(re2_unavailable(), compile(<<"'a'.matches('a')">>, #{regex => re2})),
+        ?_assertMatch(
+            {error, [#{message := <<"unknown regex backend: pcre">>}]},
+            cel_expr:compile(<<"true">>, #{regex => pcre})
+        )
+    ];
+backend_regex_tests(re2) ->
+    [
+        ?_assertEqual(
+            {error, <<"invalid regular expression '(?=a)': invalid perl operator: (?=">>},
+            eval(<<"'a'.matches('(?=a)')">>, #{})
+        ),
+        %% re refuses these, whose meaning is RE2's: \v is a vertical tab,
+        %% \141 an octal escape and \C any byte.
+        ?_assertEqual({ok, true}, eval(<<"'\\v'.matches('^\\\\v$')">>, #{})),
+        ?_assertEqual({ok, false}, eval(<<"'\\n'.matches('^\\\\v$')">>, #{})),
+        ?_assertEqual({ok, true}, eval(<<"'a'.matches('^\\\\141$')">>, #{})),
+        ?_assertEqual({ok, true}, eval(<<"'a'.matches('^\\\\C$')">>, #{})),
+        %% re runs these with another meaning, which RE2's is not: \s is not a
+        %% vertical tab, and {,2} is literal.
+        ?_assertEqual({ok, false}, eval(<<"'\\v'.matches('^\\\\s$')">>, #{})),
+        ?_assertEqual({ok, true}, eval(<<"'a{,2}'.matches('^a{,2}$')">>, #{})),
+        ?_assertEqual({ok, false}, eval(<<"'a'.matches('^a{,2}$')">>, #{})),
+        %% re accepts these, which RE2 does not have.
+        ?_assertMatch(
+            {error, <<"invalid regular expression '\\e': invalid escape sequence: \\e">>},
+            eval(<<"'a'.matches('\\\\e')">>, #{})
+        ),
+        ?_assertMatch(
+            {error, <<"invalid regular expression 'a{1001}': ", _/binary>>},
+            eval(<<"'a'.matches('a{1001}')">>, #{})
+        ),
+        %% No limit on backtracking: RE2 does not backtrack.
+        ?_assertEqual(
+            {ok, false},
+            eval(<<"s.matches('^(a|a)*$')">>, #{<<"s">> => backtracking_subject()})
+        ),
+        ?_assertEqual(
+            {ok, true},
+            eval(<<"s.matches(p)">>, #{
+                <<"s">> => binary:copy(<<"a">>, 100000), <<"p">> => <<"^(a|a)*$">>
+            })
+        )
+    ].
+
+%% A subject that `^(a|a)*$' fails to match only after trying every way of
+%% matching its a's.
+backtracking_subject() ->
+    <<(binary:copy(<<"a">>, 40))/binary, "b">>.
+
+%% The error compiling with the re2 backend gives when the re2 package is
+%% not there, or the program it compiles when it is.
+re2_unavailable() ->
+    case cel_expr_stdlib:regex_backend(re2) of
+        ok ->
+            {ok, true};
+        {error, Message} ->
+            ?assertMatch(<<"the re2 regex backend needs the re2 package", _/binary>>, Message),
+            {error, [#{message => Message, location => none}]}
+    end.
 
 %%% Functions
 
@@ -169,5 +256,18 @@ equal(_State, _Type, A, B) ->
 %%% Helpers
 
 eval(Source, Activation) ->
-    {ok, Program} = cel_expr:compile(Source),
+    {ok, Program} = cel_expr:compile(Source, #{regex => regex_backend()}),
     cel_expr:eval(Program, Activation).
+
+%% A program's compilation, or its evaluation if it compiles.
+compile(Source, Env) ->
+    case cel_expr:compile(Source, Env) of
+        {ok, Program} -> cel_expr:eval(Program, #{});
+        {error, _} = Error -> Error
+    end.
+
+regex_backend() ->
+    case os:getenv("CEL_EXPR_REGEX") of
+        "re2" -> re2;
+        _ -> re
+    end.

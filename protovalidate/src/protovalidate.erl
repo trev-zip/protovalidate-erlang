@@ -21,13 +21,26 @@
 %% a CEL expression that does not parse, fail the messages that reach them
 %% with `{compilation, Message}'; expressions that fail to evaluate fail
 %% them with `{runtime, Message}'.
+%%
+%% `string.pattern' rules, and rules' `matches' calls, run on OTP's `re' by
+%% default, which refuses patterns it would run with another meaning than
+%% RE2's and fails matches that backtrack too far. As patterns often match
+%% what a peer sends, `protovalidate:new(DescriptorSet, #{regex => re2})'
+%% runs them on RE2 itself, in time linear in the subject, through the NIF
+%% of the re2 package (https://hex.pm/packages/re2), which an application
+%% that wants it depends on (see {@link cel_expr}).
 -module(protovalidate).
 
--export([new/1, compile/2, validate/2, validate/3]).
+-export([new/1, new/2, compile/2, validate/2, validate/3]).
 
--export_type([validator/0, compiled/0, error/0]).
+-export_type([validator/0, compiled/0, error/0, options/0]).
 
--opaque validator() :: #{provider := cel_expr_provider:provider()}.
+-opaque validator() :: #{
+    provider := cel_expr_provider:provider(), regex := cel_expr_stdlib:regex_backend()
+}.
+
+%% `regex' is what runs `matches', `re' unless it says `re2'.
+-type options() :: #{regex => cel_expr_stdlib:regex_backend()}.
 
 -opaque compiled() :: #{
     type := binary(),
@@ -40,22 +53,38 @@
     | {compilation, binary()}
     | {runtime, binary()}.
 
-%% @doc A validator of the types in an encoded `FileDescriptorSet', or of
-%% a {@link cel_expr_pb} provider's.
+%% @equiv new(Source, #{})
 -spec new(binary() | cel_expr_provider:provider()) -> {ok, validator()} | {error, binary()}.
-new({cel_expr_pb, _} = Provider) ->
-    {ok, #{provider => Provider}};
-new(DescriptorSet) when is_binary(DescriptorSet) ->
-    case cel_expr_pb:provider(DescriptorSet) of
-        {ok, Provider} -> {ok, #{provider => Provider}};
-        {error, _} = Error -> Error
+new(Source) ->
+    new(Source, #{}).
+
+%% @doc A validator of the types in an encoded `FileDescriptorSet', or of
+%% a {@link cel_expr_pb} provider's. A `regex' backend that cannot be
+%% used, such as `re2' without the re2 package, is an error.
+-spec new(binary() | cel_expr_provider:provider(), options()) ->
+    {ok, validator()} | {error, binary()}.
+new(Source, Options) ->
+    Regex = maps:get(regex, Options, re),
+    case cel_expr_stdlib:regex_backend(Regex) of
+        ok ->
+            case provider(Source) of
+                {ok, Provider} -> {ok, #{provider => Provider, regex => Regex}};
+                {error, _} = Error -> Error
+            end;
+        {error, _} = Error ->
+            Error
     end.
+
+provider({cel_expr_pb, _} = Provider) ->
+    {ok, Provider};
+provider(DescriptorSet) when is_binary(DescriptorSet) ->
+    cel_expr_pb:provider(DescriptorSet).
 
 %% @doc Compiles the rules of the message type `Type' and of the types it
 %% contains.
 -spec compile(validator(), binary()) -> {ok, compiled()} | {error, binary()}.
-compile(#{provider := Provider}, Type) ->
-    case protovalidate_compiler:compile(Provider, Type) of
+compile(#{provider := Provider, regex := Regex}, Type) ->
+    case protovalidate_compiler:compile(Provider, Type, #{regex => Regex}) of
         {ok, Plans} -> {ok, #{type => Type, plans => Plans, provider => Provider}};
         {error, _} = Error -> Error
     end.

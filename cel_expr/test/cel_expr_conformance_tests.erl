@@ -9,6 +9,10 @@
 %% (`{fail, ...}'), where the section or test may be `*'. Every other test
 %% must pass, and so must stop being listed when it does, so that the list
 %% stays accurate as features land.
+%%
+%% `matches' runs on the regular expression backend `CEL_EXPR_REGEX' names:
+%% `re', or `re2' with the re2 package on the code path (`ERL_LIBS'), which
+%% the list holds for too.
 -module(cel_expr_conformance_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -136,7 +140,8 @@ run_test(Test) ->
         parse => Parse,
         container => text(Test, <<"container">>),
         provider => provider(),
-        extensions => Extensions
+        extensions => Extensions,
+        regex => regex_backend()
     },
     Env =
         case flag(Test, <<"disable_check">>) of
@@ -169,6 +174,13 @@ run_test(Test) ->
                         Fail -> Fail
                     end
             end
+    end.
+
+%% What runs `matches': `re', unless `CEL_EXPR_REGEX' says `re2'.
+regex_backend() ->
+    case os:getenv("CEL_EXPR_REGEX") of
+        "re2" -> re2;
+        _ -> re
     end.
 
 %% The variables and functions a test declares.

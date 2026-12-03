@@ -26,15 +26,17 @@
 
 %% `container' is the protobuf package or message names are resolved in,
 %% `provider' reads messages, `extensions' adds extension libraries (see
-%% {@link cel_expr}), `functions' adds or replaces functions, and
-%% `constants' binds variables whose values are known when the expression
-%% is planned, which planning folds into it.
+%% {@link cel_expr}), `functions' adds or replaces functions, `constants'
+%% binds variables whose values are known when the expression is planned,
+%% which planning folds into it, and `regex' is what runs `matches' (`re'
+%% unless it says otherwise, or `re2'; see {@link cel_expr}).
 -type env() :: #{
     container => binary(),
     constants => #{binary() => cel_expr_value:value()},
     provider => cel_expr_provider:provider(),
     extensions => [extension()],
-    functions => #{{binary(), cel_expr_stdlib:style()} => function_impl()}
+    functions => #{{binary(), cel_expr_stdlib:style()} => function_impl()},
+    regex => cel_expr_stdlib:regex_backend()
 }.
 
 -type extension() ::
@@ -105,7 +107,7 @@ plan(#{expr := Expr}, Options) ->
             ),
             maps:get(functions, Options, #{})
         ),
-        ctx = #{provider => Provider},
+        ctx = #{provider => Provider, regex => maps:get(regex, Options, re)},
         optional = lists:member(optional, Extensions),
         block = lists:member(bindings, Extensions),
         network = lists:member(network, Extensions)
@@ -563,9 +565,11 @@ namespaced_function(Target, Name, Scope, Env) ->
             error
     end.
 
-call(<<"matches">> = Name, Style, [S, {const, Pattern}], Env) when is_binary(Pattern) ->
+call(<<"matches">> = Name, Style, [S, {const, Pattern}], #env{ctx = #{regex := Backend}} = Env) when
+    is_binary(Pattern)
+->
     %% The pattern compiles once.
-    case fold(fun() -> cel_expr_stdlib:regex(Pattern, #{}) end) of
+    case fold(fun() -> cel_expr_stdlib:regex(Pattern, Backend) end) of
         {const, Regex} -> call(Name, Style, [S, {const, Regex}], Env);
         Failing -> Failing
     end;

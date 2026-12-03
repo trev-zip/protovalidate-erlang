@@ -58,9 +58,11 @@
 %% `cel_expr/env.Env'.
 -type env() ::
     {env, option(binary()), option(#{binary() => type()}), #{binary() => value()}, [atom()],
-        option(cel_expr_provider:provider()), [
+        option(cel_expr_provider:provider()),
+        [
             {binary(), style(), [{overload, [type()], type()}], implementation()}
-        ]}.
+        ],
+        cel_expr_stdlib:regex_backend()}.
 
 %% `cel_expr/program.CompileError'.
 -type compile_error() ::
@@ -75,7 +77,7 @@ compile(Source, Env) ->
         {error, Errors} -> {error, [compile_error(E) || E <- Errors]}
     end.
 
-env({env, Container, Variables, Constants, Extensions, Provider, Functions}) ->
+env({env, Container, Variables, Constants, Extensions, Provider, Functions, Regex}) ->
     Optional = [
         {container, Container},
         {variables, map_option(Variables, fun(Vs) -> #{N => erlang_type(T) || N := T <- Vs} end)},
@@ -85,6 +87,7 @@ env({env, Container, Variables, Constants, Extensions, Provider, Functions}) ->
     Env#{
         constants => #{N => from_gleam(V) || N := V <- Constants},
         extensions => Extensions,
+        regex => Regex,
         functions => maps:from_list([
             {{Name, Style}, implementation(Impl)}
          || {Name, Style, _, Impl} <- Functions

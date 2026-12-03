@@ -19,6 +19,7 @@ mkGleamPackage {
         ./checks.nix
         ./default.nix
         ./gleam.nix
+        ./re2.nix
         (lib.fileset.maybeMissing ./_build)
         (lib.fileset.maybeMissing ./build)
       ]

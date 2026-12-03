@@ -35,3 +35,9 @@ message BadRule {
     expression: "this +"
   }];
 }
+
+// A pattern that backtracks exponentially on text that almost matches, which re gives up on and
+// RE2 runs in linear time.
+message Words {
+  string text = 1 [(buf.validate.field).string.pattern = "^(\\w+\\s?)*$"];
+}

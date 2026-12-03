@@ -3,7 +3,9 @@
 %% input and writes its TestConformanceResponse to standard output.
 %%
 %% The harness (protovalidate-conformance) runs it as
-%% `erl -noshell -pa ... -run protovalidate_conformance main'.
+%% `erl -noshell -pa ... -run protovalidate_conformance main'. Patterns run
+%% on the regular expression backend `CEL_EXPR_REGEX' names: `re', or `re2'
+%% with the re2 package on the code path (`ERL_LIBS').
 -module(protovalidate_conformance).
 
 -export([main/0, respond/1]).
@@ -28,7 +30,7 @@ respond(Request) ->
     FileSet = iolist_to_binary([B || {2, {bytes, B}} <- Fields]),
     Cases = [entry(E) || {3, {bytes, E}} <- Fields],
     Results =
-        case protovalidate:new(FileSet) of
+        case protovalidate:new(FileSet, #{regex => regex_backend()}) of
             {ok, Validator} ->
                 {Rs, _} = lists:mapfoldl(
                     fun(Case, Cache) -> run(Validator, Case, Cache) end, #{}, Cases
@@ -44,6 +46,12 @@ respond(Request) ->
         ])
      || {Name, Result} <- Results
     ]).
+
+regex_backend() ->
+    case os:getenv("CEL_EXPR_REGEX") of
+        "re2" -> re2;
+        _ -> re
+    end.
 
 %% A case: its name, and its message's type and encoding from the Any.
 entry(Bin) ->

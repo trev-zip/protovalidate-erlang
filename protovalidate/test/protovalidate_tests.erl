@@ -4,7 +4,9 @@
 
 %% The fixtures are test/proto's protos, compiled by its generate.sh. The
 %% conformance check (protovalidate_conformance) covers the rules
-%% themselves; these cover the API.
+%% themselves; these cover the API. Patterns run on the regular expression
+%% backend `CEL_EXPR_REGEX' names, `re' unless it says `re2', as cel_expr's
+%% tests do.
 
 valid_test() ->
     ?assertEqual(ok, validate(<<"example.v1.User{name: 'ada', tags: ['a'], scores: {'x': 1}}">>)).
@@ -136,6 +138,53 @@ malformed_test() ->
     {ok, Compiled} = protovalidate:compile(validator(), <<"example.v1.User">>),
     ?assertMatch({error, {runtime, _}}, protovalidate:validate(Compiled, <<255>>)).
 
+pattern_test_() ->
+    [
+        ?_assertEqual(ok, validate(words(<<"some words">>))),
+        ?_assertMatch(
+            {error, {validation, [#{rule_id := <<"string.pattern">>}]}},
+            validate(words(<<"a!">>))
+        )
+        | backend_pattern_tests(regex_backend())
+    ].
+
+%% Text that `Words''s pattern fails to match only after trying every way
+%% of splitting it into words, which re gives up on.
+backend_pattern_tests(re) ->
+    [
+        ?_assertEqual(
+            {error,
+                {runtime,
+                    <<"error evaluating string.pattern: regular expression match limit exceeded">>}},
+            validate(words(almost_words()))
+        ),
+        ?_test(
+            case cel_expr_stdlib:regex_backend(re2) of
+                ok ->
+                    ?assertMatch({ok, _}, protovalidate:new(provider(), #{regex => re2}));
+                {error, Message} ->
+                    ?assertEqual({error, Message}, protovalidate:new(provider(), #{regex => re2}))
+            end
+        ),
+        ?_assertEqual(
+            {error, <<"unknown regex backend: pcre">>},
+            protovalidate:new(provider(), #{regex => pcre})
+        )
+    ];
+backend_pattern_tests(re2) ->
+    [
+        ?_assertMatch(
+            {error, {validation, [#{rule_id := <<"string.pattern">>}]}},
+            validate(words(almost_words()))
+        )
+    ].
+
+words(Text) ->
+    <<"example.v1.Words{text: '", Text/binary, "'}">>.
+
+almost_words() ->
+    <<(binary:copy(<<"a">>, 40))/binary, "!">>.
+
 encode_test() ->
     %% Encoded violations read back as buf.validate.Violations.
     {error, {validation, Violations}} = validate(
@@ -162,8 +211,14 @@ provider() ->
     Provider.
 
 validator() ->
-    {ok, Validator} = protovalidate:new(provider()),
+    {ok, Validator} = protovalidate:new(provider(), #{regex => regex_backend()}),
     Validator.
+
+regex_backend() ->
+    case os:getenv("CEL_EXPR_REGEX") of
+        "re2" -> re2;
+        _ -> re
+    end.
 
 %% Validates the message a CEL message literal makes.
 validate(Literal) ->

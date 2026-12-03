@@ -327,10 +327,16 @@ default(bytes, Text, _Enums) ->
     unescape(Text);
 default(Type, Text, _Enums) when Type =:= double; Type =:= float ->
     case Text of
-        <<"inf">> -> infinity;
-        <<"-inf">> -> '-infinity';
-        <<"nan">> -> nan;
-        _ -> cel_expr_stdlib:call(<<"double">>, global, [Text], #{provider => undefined})
+        <<"inf">> ->
+            infinity;
+        <<"-inf">> ->
+            '-infinity';
+        <<"nan">> ->
+            nan;
+        _ ->
+            cel_expr_stdlib:call(<<"double">>, global, [Text], #{
+                provider => undefined, regex => re
+            })
     end;
 default(_Integer, Text, _Enums) ->
     binary_to_integer(Text).

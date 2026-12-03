@@ -23,6 +23,12 @@ each package is a rebar3 project. `protovalidate` takes `cel_expr` from `_checko
 
 `cel_expr`'s tests include [cel-spec](https://github.com/google/cel-spec)'s conformance tests, read from the directory `CEL_SPEC` names, which the development shell sets to the pinned cel-spec. `cel_expr/test/cel_expr_conformance_failures.eterm` lists the tests that are skipped or must fail, and why; when a change makes one pass, take it off the list
 
+`matches()` runs on OTP's `re` unless an environment asks for the opt-in `re2` package. the tests, conformance tests included, run on the backend `CEL_EXPR_REGEX` names: `re`, or `re2`, which the development shell puts on the code path with `ERL_LIBS`
+
+```sh
+CEL_EXPR_REGEX=re2 rebar3 eunit
+```
+
 `cel_expr/test/proto/fixtures.binpb` is the descriptor set of the protos beside it; after changing them, run `cel_expr/test/proto/generate.sh`
 
 ```sh

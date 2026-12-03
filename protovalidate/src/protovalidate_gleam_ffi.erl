@@ -4,7 +4,7 @@
 %% `Option' is `none' or `{some, X}', `Nil' is `nil').
 -module(protovalidate_gleam_ffi).
 
--export([from_provider/1, validate/2]).
+-export([from_provider/1, new_with_regex/2, validate/2]).
 
 -type option(T) :: none | {some, T}.
 
@@ -26,6 +26,11 @@
 from_provider(Provider) ->
     {ok, Validator} = protovalidate:new(Provider),
     Validator.
+
+-spec new_with_regex(binary() | cel_expr_provider:provider(), cel_expr_stdlib:regex_backend()) ->
+    {ok, protovalidate:validator()} | {error, binary()}.
+new_with_regex(Source, Regex) ->
+    protovalidate:new(Source, #{regex => Regex}).
 
 -spec validate(protovalidate:compiled(), binary()) -> {ok, nil} | {error, error()}.
 validate(Compiled, Encoded) ->

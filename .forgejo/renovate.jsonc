@@ -54,6 +54,27 @@
     {
       "matchManagers": ["gleam"],
       "addLabels": ["gleam"]
+    },
+
+    // cel_expr/re2.nix builds the re2 package's NIF for the re2 regex backend's checks. Renovate
+    // updates its version, but not the hash of the release, which the update's checks fail on
+    // until it is updated by hand, so it is not automerged
+    {
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["re2"],
+      "addLabels": ["nix"],
+      "automerge": false
+    }
+  ],
+
+  "customManagers": [
+    {
+      // a version after a `# renovate: datasource=... depName=...` comment in a Nix file
+      "customType": "regex",
+      "managerFilePatterns": ["/\\.nix$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+version = \"(?<currentValue>[^\"]+)\";"
+      ]
     }
   ]
 }

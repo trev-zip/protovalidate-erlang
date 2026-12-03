@@ -10,16 +10,30 @@
 %% floats cannot hold them.
 -module(cel_expr_stdlib).
 
--export([call/4, defines/2, regex/2]).
+-export([call/4, defines/2, regex/2, regex_backend/1]).
 
--export_type([style/0, context/0]).
+-export_type([style/0, context/0, regex_backend/0, regex/0]).
+
+%% The re2 package is optional: its functions are called only on the re2
+%% backend, which `regex_backend/1' checks is there.
+-ignore_xref([{re2, compile, 1}, {re2, match, 3}]).
+-dialyzer({no_unknown, [regex/2, match/2]}).
 
 %% Whether a function is called as `f(x)' or as `x.f()'.
 -type style() :: global | receiver.
 
+%% What runs `matches': OTP's `re', which refuses patterns it would run
+%% with another meaning than RE2's and limits backtracking, or the NIF of
+%% the re2 package (https://hex.pm/packages/re2), which runs RE2 itself, in
+%% time linear in the subject, for an application that depends on it.
+-type regex_backend() :: re | re2.
+
+%% A compiled regular expression.
+-opaque regex() :: {regex, re, re:mp()} | {regex, re2, term()}.
+
 %% What functions need from the evaluation: the type provider, for
-%% comparing messages.
--type context() :: #{provider := cel_expr_provider:provider()}.
+%% comparing messages, and the regular expression backend.
+-type context() :: #{provider := cel_expr_provider:provider(), regex := regex_backend()}.
 
 -define(INT64_MIN, -16#8000000000000000).
 -define(INT64_MAX, 16#7FFFFFFFFFFFFFFF).
@@ -141,9 +155,11 @@ call(<<"startsWith">>, receiver, [S, Prefix], _Ctx) when is_binary(S), is_binary
     binary:longest_common_prefix([S, Prefix]) =:= byte_size(Prefix);
 call(<<"endsWith">>, receiver, [S, Suffix], _Ctx) when is_binary(S), is_binary(Suffix) ->
     binary:longest_common_suffix([S, Suffix]) =:= byte_size(Suffix);
-call(<<"matches">>, _Style, [S, Pattern], _Ctx) when is_binary(S), is_binary(Pattern) ->
-    match(S, regex(Pattern, #{}));
-call(<<"matches">>, _Style, [S, {regex, _} = Regex], _Ctx) when is_binary(S) ->
+call(<<"matches">>, _Style, [S, Pattern], #{regex := Backend}) when
+    is_binary(S), is_binary(Pattern)
+->
+    match(S, regex(Pattern, Backend));
+call(<<"matches">>, _Style, [S, {regex, _, _} = Regex], _Ctx) when is_binary(S) ->
     match(S, Regex);
 %% Conversions
 call(<<"int">>, global, [A], _Ctx) ->
@@ -392,21 +408,56 @@ key_text(Key) -> to_string(Key).
 
 %%% Regular expressions
 
+%% @doc Whether a regular expression backend can be used: `re' always
+%% can, and `re2' when the re2 package and its NIF load.
+-spec regex_backend(term()) -> ok | {error, binary()}.
+regex_backend(re) ->
+    ok;
+regex_backend(re2) ->
+    case code:ensure_loaded(re2) of
+        {module, re2} ->
+            ok;
+        {error, nofile} ->
+            {error, <<"the re2 regex backend needs the re2 package, which is not installed">>};
+        {error, Reason} ->
+            {error,
+                iolist_to_binary(
+                    io_lib:format(
+                        "the re2 regex backend needs the re2 package, which failed to load: ~p",
+                        [Reason]
+                    )
+                )}
+    end;
+regex_backend(Backend) ->
+    {error, iolist_to_binary(io_lib:format("unknown regex backend: ~p", [Backend]))}.
+
 %% @doc Compiles a regular expression with RE2 syntax, as CEL's `matches'
-%% takes, refusing what OTP's re would run with another meaning.
--spec regex(binary(), map()) -> {regex, term()}.
-regex(Pattern, _Options) ->
+%% takes, on a backend: `re' refuses what it would run with another
+%% meaning, and `re2' what RE2 refuses.
+-spec regex(binary(), regex_backend()) -> regex().
+regex(Pattern, re) ->
     case unsupported_regex(Pattern) of
         false ->
             case re:compile(Pattern, [unicode, dollar_endonly]) of
-                {ok, Compiled} -> {regex, Compiled};
+                {ok, Compiled} -> {regex, re, Compiled};
                 {error, {Reason, _}} -> regex_error(Pattern, Reason)
             end;
         Construct ->
             regex_error(Pattern, ["unsupported construct ", Construct])
+    end;
+regex(Pattern, re2) ->
+    try re2:compile(Pattern) of
+        {ok, Compiled} -> {regex, re2, Compiled};
+        %% RE2's message, as bytes of UTF-8.
+        {error, {_Code, Reason, _Arg}} -> regex_error(Pattern, list_to_binary(Reason));
+        {error, Reason} -> regex_error(Pattern, atom_to_list(Reason))
+    catch
+        error:undef ->
+            {error, Message} = regex_backend(re2),
+            cel_expr_value:error(Message)
     end.
 
--spec regex_error(binary(), io_lib:chars()) -> no_return().
+-spec regex_error(binary(), unicode:chardata()) -> no_return().
 regex_error(Pattern, Reason) ->
     cel_expr_value:error(
         unicode:characters_to_binary(["invalid regular expression '", Pattern, "': ", Reason])
@@ -474,11 +525,22 @@ class_body(<<"[:", Rest/binary>>) ->
 class_body(<<_, Rest/binary>>) ->
     class_body(Rest).
 
-match(S, {regex, Compiled}) ->
+match(S, {regex, re, Compiled}) ->
     case re:run(S, Compiled, [{capture, none}, {match_limit, ?MATCH_LIMIT}, report_errors]) of
         match -> true;
         nomatch -> false;
         {error, _} -> cel_expr_value:error(<<"regular expression match limit exceeded">>)
+    end;
+match(S, {regex, re2, Compiled}) ->
+    case re2:match(S, Compiled, [{capture, none}]) of
+        match ->
+            true;
+        nomatch ->
+            false;
+        {error, Reason} ->
+            cel_expr_value:error(
+                <<"regular expression match failed: ", (atom_to_binary(Reason))/binary>>
+            )
     end.
 
 %%% Conversions
