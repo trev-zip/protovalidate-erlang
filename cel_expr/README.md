@@ -67,7 +67,7 @@ pub fn main() {
 
 ## Protobuf messages
 
-Messages are read from their encoding with the descriptors of an encoded `FileDescriptorSet` (`protoc --include_imports --descriptor_set_out`, or `buf build -o`), so any protobuf library's messages work: a message's fields are indexed in one pass and decoded only when an expression reads them.
+Messages are read from their encoding with the descriptors of an encoded `FileDescriptorSet` (`protoc --include_imports --descriptor_set_out`, or `buf build -o`), so any protobuf library's messages work: a message's fields are indexed in one pass and decoded only when an expression reads them. The descriptors are read once per descriptor set and kept in `persistent_term`, which the provider names, so programs that hold it stay small to send to other processes or to store.
 
 ```erlang
 {ok, Provider} = cel_expr_pb:provider(DescriptorSet),

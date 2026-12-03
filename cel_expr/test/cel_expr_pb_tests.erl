@@ -161,6 +161,24 @@ options_test() ->
     [Packed] = [F || #{name := <<"packed">>} = F <- Fields],
     ?assertEqual(<<16, 1>>, maps:get(options, Packed)).
 
+%%% Copies
+
+provider_copy_test() ->
+    %% The descriptors are kept once per descriptor set, which the provider
+    %% names, so a program that reads messages is small to copy.
+    ?assertEqual(provider(), provider()),
+    ?assert(byte_size(term_to_binary(provider())) < 100),
+    {ok, Program} = cel_expr:compile(
+        <<"has(m.optional_int32) && m.int32 > 0 && m.text != ''">>, #{
+            provider => provider()
+        }
+    ),
+    ?assert(byte_size(term_to_binary(Program)) < 10_000),
+    %% Copied elsewhere, as to another process, it reads the same messages.
+    Copy = binary_to_term(term_to_binary(Program)),
+    #{<<"m">> := M} = message(<<"fixture.proto3.Scalars">>, <<8, 1, 16, 0, 106, 1, $a>>),
+    ?assertEqual({ok, true}, cel_expr:eval(Copy, #{<<"m">> => M})).
+
 %%% Helpers
 
 provider() ->

@@ -134,6 +134,18 @@ unknown_type_test() ->
         protovalidate:compile(validator(), <<"example.v1.Missing">>)
     ).
 
+copy_test() ->
+    %% Compiled rules hold their provider, which names descriptors kept
+    %% elsewhere, so they are small to send to another process or store.
+    {ok, Compiled} = protovalidate:compile(validator(), <<"example.v1.User">>),
+    Encoded = term_to_binary(Compiled),
+    ?assert(byte_size(Encoded) < 100_000),
+    Bad = encoded(<<"example.v1.User{name: '', email: 'a@b.c'}">>),
+    ?assertMatch(
+        {error, {validation, [#{rule_id := <<"string.min_len">>}]}},
+        protovalidate:validate(binary_to_term(Encoded), Bad)
+    ).
+
 malformed_test() ->
     {ok, Compiled} = protovalidate:compile(validator(), <<"example.v1.User">>),
     ?assertMatch({error, {runtime, _}}, protovalidate:validate(Compiled, <<255>>)).
@@ -225,3 +237,9 @@ validate(Literal) ->
     {ok, Program} = cel_expr:compile(Literal, #{provider => provider()}),
     {ok, {message, Type, _} = Message} = cel_expr:eval(Program, #{}),
     protovalidate:validate(validator(), Type, cel_expr_pb:encode(Message)).
+
+%% The encoding of the message a CEL message literal makes.
+encoded(Literal) ->
+    {ok, Program} = cel_expr:compile(Literal, #{provider => provider()}),
+    {ok, Message} = cel_expr:eval(Program, #{}),
+    cel_expr_pb:encode(Message).

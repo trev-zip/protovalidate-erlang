@@ -483,7 +483,8 @@ provider() ->
 %% A message in the text format as a value, made as an expression makes
 %% one: each field's value as a CEL value, then the provider's message.
 message(Type, Fields) ->
-    {cel_expr_pb, Pool} = provider(),
+    {cel_expr_pb, State} = Provider = provider(),
+    Pool = cel_expr_pb:pool(Provider),
     Desc =
         case cel_expr_pb_descriptor:message(Pool, Type) of
             {ok, D} -> D;
@@ -496,7 +497,7 @@ message(Type, Fields) ->
         Named
     ),
     Values = [{maps:get(name, F), field_value(F, Vs)} || F := Vs <- Grouped],
-    case cel_expr_pb:new_message(Pool, Type, Values) of
+    case cel_expr_pb:new_message(State, Type, Values) of
         {ok, Message} -> Message;
         {error, Error} -> throw({unsupported, {message, Type, Error}})
     end.
@@ -504,7 +505,7 @@ message(Type, Fields) ->
 %% A field by name: an extension's by its full name (in brackets in the
 %% text format, which the reader drops), and a group's by its type's name.
 field(#{name := Type} = Desc, Name) ->
-    {cel_expr_pb, Pool} = provider(),
+    Pool = cel_expr_pb:pool(provider()),
     Extensions = [
         X#{name => Name}
      || #{full_name := N} = X <- cel_expr_pb_descriptor:extensions(Pool, Type), N =:= Name
@@ -536,7 +537,7 @@ element_value(#{type := {message, Type}}, {message, Fields}) ->
 element_value(#{type := {message, Type}}, undefined) ->
     object(Type, []);
 element_value(#{type := {enum, Name}}, {word, W}) ->
-    {cel_expr_pb, Pool} = provider(),
+    Pool = cel_expr_pb:pool(provider()),
     {ok, #{by_name := ByName}} = cel_expr_pb_descriptor:enum(Pool, Name),
     case maps:find(W, ByName) of
         {ok, N} -> N;

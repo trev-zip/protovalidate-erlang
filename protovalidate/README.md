@@ -11,7 +11,7 @@
 | Gleam      | `gleam add protovalidate`    |
 | Mix        | `{:protovalidate, "~> 0.1"}` |
 
-Messages are checked in their encoded form, described by a `FileDescriptorSet` that includes `buf/validate/validate.proto` (`protoc --include_imports --descriptor_set_out`, or `buf build -o`), so any protobuf library's messages can be checked. A message type's rules are compiled once, and checking a message decodes only the fields its rules read.
+Messages are checked in their encoded form, described by a `FileDescriptorSet` that includes `buf/validate/validate.proto` (`protoc --include_imports --descriptor_set_out`, or `buf build -o`), so any protobuf library's messages can be checked. A message type's rules are compiled once, and checking a message decodes only the fields its rules read. Compiled rules are small terms, which can be kept in `persistent_term` or ETS, or sent to the processes that check messages: the descriptors they read are kept once per descriptor set, in `persistent_term`.
 
 ## Erlang
 

@@ -16,6 +16,13 @@
 %% Fields read as CEL reads them: enums are ints, unset fields are their
 %% defaults, and the well-known types are their CEL values (an unset
 %% wrapper is `null'). Messages created by expressions are encoded.
+%%
+%% The descriptors are kept in `persistent_term', once per descriptor set,
+%% and the provider names them: programs hold their provider in many
+%% places, which a copy of a program (sent to another process, or stored in
+%% ETS or `persistent_term') would each copy whole if they held the
+%% descriptors themselves. They are never erased: a descriptor set's stay
+%% as long as the node does.
 -module(cel_expr_pb).
 
 -behaviour(cel_expr_provider).
@@ -24,6 +31,10 @@
 -export([field/4, has_field/4, new_message/3, find_type/2, find_enum_value/2, equal/4, field_type/3]).
 
 -export_type([raw/0]).
+
+%% A provider's state: the key of its descriptors in `persistent_term',
+%% small, as it is looked up for every field read.
+-type key() :: {?MODULE, non_neg_integer()}.
 
 -opaque raw() :: {pb, binary(), cel_expr_pb_wire:index()}.
 
@@ -37,22 +48,43 @@
 %% The largest integer a JSON number holds exactly; larger ones are strings.
 -define(MAX_JSON_INT, 16#1FFFFFFFFFFFFF).
 
-%% @doc A provider of the types in an encoded `FileDescriptorSet'.
+%% @doc A provider of the types in an encoded `FileDescriptorSet', whose
+%% descriptors are read once per descriptor set and kept.
 -spec provider(binary()) -> {ok, cel_expr_provider:provider()} | {error, binary()}.
 provider(DescriptorSet) ->
-    case cel_expr_pb_descriptor:pool(DescriptorSet) of
-        {ok, Pool} -> {ok, {?MODULE, Pool}};
-        {error, _} = Error -> Error
+    provider(DescriptorSet, erlang:phash2(DescriptorSet)).
+
+%% The descriptors are keyed by the descriptor set's hash, or the next
+%% number not taken by a set whose hash collides with it.
+provider(DescriptorSet, Slot) ->
+    Key = {?MODULE, Slot},
+    case persistent_term:get(Key, undefined) of
+        {DescriptorSet, _Pool} ->
+            {ok, {?MODULE, Key}};
+        undefined ->
+            case cel_expr_pb_descriptor:pool(DescriptorSet) of
+                {ok, Pool} ->
+                    persistent_term:put(Key, {binary:copy(DescriptorSet), Pool}),
+                    {ok, {?MODULE, Key}};
+                {error, _} = Error ->
+                    Error
+            end;
+        {_Other, _Pool} ->
+            provider(DescriptorSet, Slot + 1)
     end.
 
 %% @doc The descriptors of a provider's types.
 -spec pool(cel_expr_provider:provider()) -> cel_expr_pb_descriptor:pool().
-pool({?MODULE, Pool}) -> Pool.
+pool({?MODULE, Key}) -> descriptors(Key).
+
+descriptors(Key) ->
+    element(2, persistent_term:get(Key)).
 
 %% @doc An encoded message of the type `Type', as a CEL value.
 -spec message(cel_expr_provider:provider(), binary(), binary()) ->
     {ok, cel_expr_value:value()} | {error, binary()}.
-message({?MODULE, Pool}, Type, Encoded) ->
+message({?MODULE, Key}, Type, Encoded) ->
+    Pool = descriptors(Key),
     case cel_expr_pb_descriptor:message(Pool, Type) of
         {ok, _} ->
             try
@@ -75,17 +107,17 @@ wire_index({message, _Type, {pb, _Bin, Index}}) -> Index.
 
 %%% Provider
 
--spec field(cel_expr_pb_descriptor:pool(), binary(), raw(), binary()) ->
-    {ok, cel_expr_value:value()} | error.
-field(Pool, Type, {pb, _, Index}, Name) ->
+-spec field(key(), binary(), raw(), binary()) -> {ok, cel_expr_value:value()} | error.
+field(Key, Type, {pb, _, Index}, Name) ->
+    Pool = descriptors(Key),
     case lookup(Pool, Type, Name) of
         {ok, Field} -> {ok, field_value(Pool, Field, maps:get(maps:get(number, Field), Index, []))};
         error -> error
     end.
 
--spec field_type(cel_expr_pb_descriptor:pool(), binary(), binary()) ->
-    {ok, cel_expr_types:type()} | error.
-field_type(Pool, Type, Name) ->
+-spec field_type(key(), binary(), binary()) -> {ok, cel_expr_types:type()} | error.
+field_type(Key, Type, Name) ->
+    Pool = descriptors(Key),
     case lookup(Pool, Type, Name) of
         {ok, Field} -> {ok, cel_type(Field)};
         error -> error
@@ -116,16 +148,18 @@ element_type(#{type := T}) when T =:= bool; T =:= string; T =:= bytes -> T;
 element_type(_) ->
     int.
 
--spec has_field(cel_expr_pb_descriptor:pool(), binary(), raw(), binary()) -> boolean() | error.
-has_field(Pool, Type, {pb, _, Index}, Name) ->
+-spec has_field(key(), binary(), raw(), binary()) -> boolean() | error.
+has_field(Key, Type, {pb, _, Index}, Name) ->
+    Pool = descriptors(Key),
     case lookup(Pool, Type, Name) of
         {ok, Field} -> has(Pool, Field, maps:get(maps:get(number, Field), Index, []));
         error -> error
     end.
 
--spec new_message(cel_expr_pb_descriptor:pool(), binary(), [{binary(), cel_expr_value:value()}]) ->
+-spec new_message(key(), binary(), [{binary(), cel_expr_value:value()}]) ->
     {ok, cel_expr_value:value()} | {error, binary()}.
-new_message(Pool, Type, Fields) ->
+new_message(Key, Type, Fields) ->
+    Pool = descriptors(Key),
     {ok, Desc} = cel_expr_pb_descriptor:message(Pool, Type),
     try
         Encoded = [
@@ -140,18 +174,18 @@ new_message(Pool, Type, Fields) ->
         throw:{cel_expr_error, Message} -> {error, Message}
     end.
 
--spec find_type(cel_expr_pb_descriptor:pool(), binary()) -> boolean().
-find_type(Pool, Name) ->
-    case cel_expr_pb_descriptor:message(Pool, Name) of
+-spec find_type(key(), binary()) -> boolean().
+find_type(Key, Name) ->
+    case cel_expr_pb_descriptor:message(descriptors(Key), Name) of
         {ok, #{map_entry := false}} -> true;
         _ -> false
     end.
 
--spec find_enum_value(cel_expr_pb_descriptor:pool(), binary()) -> {ok, integer()} | error.
-find_enum_value(Pool, Name) ->
+-spec find_enum_value(key(), binary()) -> {ok, integer()} | error.
+find_enum_value(Key, Name) ->
     case string:split(Name, ".", trailing) of
         [Enum, Value] ->
-            case cel_expr_pb_descriptor:enum(Pool, Enum) of
+            case cel_expr_pb_descriptor:enum(descriptors(Key), Enum) of
                 {ok, #{by_name := ByName}} -> maps:find(Value, ByName);
                 error -> error
             end;
@@ -162,14 +196,15 @@ find_enum_value(Pool, Name) ->
 %% Messages are equal if their fields are: set or unset alike where they
 %% track presence, and with equal values (NaN equals nothing), and their
 %% unknown fields are the same bytes.
--spec equal(cel_expr_pb_descriptor:pool(), binary(), raw(), raw()) -> boolean().
-equal(Pool, Type, {pb, _, IndexA}, {pb, _, IndexB}) ->
+-spec equal(key(), binary(), raw(), raw()) -> boolean().
+equal(Key, Type, {pb, _, IndexA}, {pb, _, IndexB}) ->
+    Pool = descriptors(Key),
     {ok, #{fields := Fields, by_number := ByNumber}} = cel_expr_pb_descriptor:message(Pool, Type),
     Unknown = fun(Index) -> maps:filter(fun(N, _) -> not is_map_key(N, ByNumber) end, Index) end,
     Unknown(IndexA) =:= Unknown(IndexB) andalso
-        lists:all(fun(F) -> equal_field(Pool, F, IndexA, IndexB) end, Fields).
+        lists:all(fun(F) -> equal_field(Key, Pool, F, IndexA, IndexB) end, Fields).
 
-equal_field(Pool, #{number := N} = Field, IndexA, IndexB) ->
+equal_field(Key, Pool, #{number := N} = Field, IndexA, IndexB) ->
     RawA = maps:get(N, IndexA, []),
     RawB = maps:get(N, IndexB, []),
     case {has(Pool, Field, RawA), has(Pool, Field, RawB)} of
@@ -180,7 +215,7 @@ equal_field(Pool, #{number := N} = Field, IndexA, IndexB) ->
         _ ->
             try
                 cel_expr_value:equal(
-                    field_value(Pool, Field, RawA), field_value(Pool, Field, RawB), {?MODULE, Pool}
+                    field_value(Pool, Field, RawA), field_value(Pool, Field, RawB), {?MODULE, Key}
                 )
             catch
                 %% An Any of a type the pool does not have compares by its
