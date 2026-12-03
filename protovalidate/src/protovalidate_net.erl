@@ -40,10 +40,22 @@ is_digit(C) -> C >= $0 andalso C =< $9.
 %% definition.
 -spec is_email(binary()) -> boolean().
 is_email(S) ->
-    Pattern =
-        "^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
-        "(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
-    re:run(S, Pattern, [{capture, none}, dollar_endonly]) =:= match.
+    re:run(S, email_pattern(), [{capture, none}]) =:= match.
+
+%% The email pattern, compiled once and kept.
+email_pattern() ->
+    case persistent_term:get({?MODULE, email}, undefined) of
+        undefined ->
+            {ok, Compiled} = re:compile(
+                "^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+                "(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
+                [dollar_endonly]
+            ),
+            persistent_term:put({?MODULE, email}, Compiled),
+            Compiled;
+        Compiled ->
+            Compiled
+    end.
 
 %% @doc Whether `S' is an IP address of version `Version' (4 or 6, or 0
 %% for either).

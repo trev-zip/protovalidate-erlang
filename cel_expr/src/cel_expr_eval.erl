@@ -16,7 +16,7 @@
 %% `exists', is `true'.
 -module(cel_expr_eval).
 
--export([plan/2, eval/2]).
+-export([plan/2, eval/2, folded/1]).
 
 -export_type([env/0, program/0, activation/0, function_impl/0, extension/0]).
 
@@ -136,6 +136,12 @@ extension_functions(Extension, _Provider) when
     Extension =:= bindings; Extension =:= block; Extension =:= protos
 ->
     #{}.
+
+%% @doc The value of a planned expression that planning found, as it does
+%% not depend on the activation, or `error'.
+-spec folded(program()) -> {ok, cel_expr_value:value()} | error.
+folded({const, Value}) -> {ok, Value};
+folded({dyn, _}) -> error.
 
 %% @doc Evaluates a planned expression.
 -spec eval(program(), activation()) -> {ok, cel_expr_value:value()} | {error, binary()}.

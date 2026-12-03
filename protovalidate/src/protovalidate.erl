@@ -328,29 +328,39 @@ cel_value(Value, _Ctx) ->
 programs(Programs, This, Element, Prefix, #{now := Now}) ->
     Activation = #{<<"this">> => This, <<"now">> => Now},
     lists:filtermap(
-        fun(#{program := Program, id := Id} = P) ->
-            case cel_expr:eval(Program, Activation) of
-                {ok, true} ->
-                    false;
-                {ok, <<>>} ->
-                    false;
-                {ok, false} ->
-                    {true, violation(Element, Prefix ++ maps:get(path, P), Id, false_message(P))};
-                {ok, Message} when is_binary(Message) ->
-                    {true, violation(Element, Prefix ++ maps:get(path, P), Id, Message)};
-                {ok, Other} ->
-                    runtime_error([
-                        "error evaluating ",
-                        Id,
-                        ": resolved to an unexpected type ",
-                        cel_expr_value:type_name(Other)
-                    ]);
-                {error, Error} ->
-                    runtime_error(["error evaluating ", Id, ": ", Error])
-            end
-        end,
+        fun(P) -> program(P, This, Activation, Element, Prefix) end,
         Programs
     ).
+
+%% A program whose native predicate holds passes without running.
+program(#{native := Native} = P, This, Activation, Element, Prefix) when Native =/= undefined ->
+    case Native(This) of
+        true -> false;
+        false -> run(P, Activation, Element, Prefix)
+    end;
+program(P, _This, Activation, Element, Prefix) ->
+    run(P, Activation, Element, Prefix).
+
+run(#{program := Program, id := Id} = P, Activation, Element, Prefix) ->
+    case cel_expr:eval(Program, Activation) of
+        {ok, true} ->
+            false;
+        {ok, <<>>} ->
+            false;
+        {ok, false} ->
+            {true, violation(Element, Prefix ++ maps:get(path, P), Id, false_message(P))};
+        {ok, Message} when is_binary(Message) ->
+            {true, violation(Element, Prefix ++ maps:get(path, P), Id, Message)};
+        {ok, Other} ->
+            runtime_error([
+                "error evaluating ",
+                Id,
+                ": resolved to an unexpected type ",
+                cel_expr_value:type_name(Other)
+            ]);
+        {error, Error} ->
+            runtime_error(["error evaluating ", Id, ": ", Error])
+    end.
 
 false_message(#{message := <<>>, expression := Expression}) ->
     iolist_to_binary([quote(Expression), " returned false"]);

@@ -62,12 +62,15 @@
         {protovalidate_violations:field_type(), protovalidate_violations:field_type()},
         value_plan(), value_plan()}.
 
+%% `native' is a predicate of `this' that holds only if the program passes
+%% it (see {@link protovalidate_native}), so that it need not run.
 -type program() :: #{
     program := cel_expr:program(),
     id := binary(),
     message := binary(),
     expression := binary(),
-    path := [protovalidate_violations:element()]
+    path := [protovalidate_violations:element()],
+    native := protovalidate_native:predicate() | undefined
 }.
 
 -record(c, {
@@ -294,7 +297,7 @@ standard_rules(Field, Rules, ForItems, This, Prefix, Element, Value, C0) ->
             TypeRules = get(C0, Rules, Set, undefined),
             SetElement = rules_element(C0, ?FIELD_RULES, Set),
             Value1 = native_rules(Field, Set, TypeRules, Prefix, Element, SetElement, Value, C0),
-            {Programs, C1} = predefined_programs(TypeRules, SetElement, This, C0),
+            {Programs, C1} = predefined_programs(Set, TypeRules, SetElement, This, C0),
             {add_rule({programs, Element, Prefix, Programs}, Value1), C1}
     end.
 
@@ -390,8 +393,9 @@ native_rules(_Field, _Set, _TypeRules, _Prefix, _Element, _SetElement, Value, _C
 
 %% The programs of the predefined expressions of each rule set in a
 %% type-specific rules message, in field order, then extensions in number
-%% order, with the message as `rules' and the rule's value as `rule'.
-predefined_programs({message, Type, Raw} = TypeRules, SetElement, This, C0) ->
+%% order, with the message as `rules' and the rule's value as `rule', and
+%% their native predicates.
+predefined_programs(SetName, {message, Type, Raw} = TypeRules, SetElement, This, C0) ->
     {ok, #{fields := Fields, by_number := ByNumber}} = cel_expr_pb_descriptor:message(
         C0#c.pool, Type
     ),
@@ -425,7 +429,13 @@ predefined_programs({message, Type, Raw} = TypeRules, SetElement, This, C0) ->
                     },
                     Path = [SetElement, element(RuleField)],
                     {Programs, C1} = compile_programs(Predefined, Constants, Vars, Path, C),
-                    {Acc ++ Programs, C1}
+                    Native = protovalidate_native:predicate(SetName, Name, RuleValue, fun(Other) ->
+                        case has(C, TypeRules, Other) of
+                            true -> get(C, TypeRules, Other, undefined);
+                            false -> undefined
+                        end
+                    end),
+                    {Acc ++ [P#{native := Native} || P <- Programs], C1}
             end
         end,
         {[], C0},
@@ -525,17 +535,25 @@ scalar_zero(_) -> 0.
 
 %% Compiles rules' expressions: type-checked with `Vars', and `now', and
 %% planned with `Constants' bound, with each program's rule path `Path'.
+%% Programs that planning finds always pass, as the standard rules' do
+%% when other rules decide them, are left out.
 compile_programs(Rules, Constants, Vars, Path, C0) ->
-    lists:mapfoldl(
-        fun(#{id := Id, expression := Expression} = Rule, C) ->
+    {Programs, C} = lists:foldl(
+        fun(#{id := Id, expression := Expression} = Rule, {Acc, C}) ->
             {Ast, C1} = parse(Expression, Id, C),
             check(Ast, Expression, Id, Vars, C1),
             Program = cel_expr_eval:plan(Ast, (C1#c.env)#{constants => Constants}),
-            {Rule#{program => Program, path => Path}, C1}
+            case cel_expr_eval:folded(Program) of
+                {ok, Pass} when Pass =:= true; Pass =:= <<>> ->
+                    {Acc, C1};
+                _ ->
+                    {[Rule#{program => Program, path => Path, native => undefined} | Acc], C1}
+            end
         end,
-        C0,
+        {[], C0},
         Rules
-    ).
+    ),
+    {lists:reverse(Programs), C}.
 
 %% Checks that an expression's types are right, and that it gives a bool
 %% or a string.
