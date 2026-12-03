@@ -332,11 +332,16 @@ programs(Programs, This, Element, Prefix, #{now := Now}) ->
         Programs
     ).
 
-%% A program whose native predicate holds passes without running.
+%% A program whose native check tells passes or fails without running.
 program(#{native := Native} = P, This, Activation, Element, Prefix) when Native =/= undefined ->
     case Native(This) of
-        true -> false;
-        false -> run(P, Activation, Element, Prefix)
+        pass ->
+            false;
+        fail when map_get(message, P) =/= <<>> ->
+            #{id := Id, path := Path, message := Message} = P,
+            {true, violation(Element, Prefix ++ Path, Id, Message)};
+        _ ->
+            run(P, Activation, Element, Prefix)
     end;
 program(P, _This, Activation, Element, Prefix) ->
     run(P, Activation, Element, Prefix).

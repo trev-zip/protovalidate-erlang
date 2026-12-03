@@ -62,15 +62,15 @@
         {protovalidate_violations:field_type(), protovalidate_violations:field_type()},
         value_plan(), value_plan()}.
 
-%% `native' is a predicate of `this' that holds only if the program passes
-%% it (see {@link protovalidate_native}), so that it need not run.
+%% `native' checks `this' natively (see {@link protovalidate_native}), so
+%% that the program need not run.
 -type program() :: #{
     program := cel_expr:program(),
     id := binary(),
     message := binary(),
     expression := binary(),
     path := [protovalidate_violations:element()],
-    native := protovalidate_native:predicate() | undefined
+    native := protovalidate_native:native() | undefined
 }.
 
 -record(c, {
@@ -429,13 +429,17 @@ predefined_programs(SetName, {message, Type, Raw} = TypeRules, SetElement, This,
                     },
                     Path = [SetElement, element(RuleField)],
                     {Programs, C1} = compile_programs(Predefined, Constants, Vars, Path, C),
-                    Native = protovalidate_native:predicate(SetName, Name, RuleValue, fun(Other) ->
+                    Get = fun(Other) ->
                         case has(C, TypeRules, Other) of
                             true -> get(C, TypeRules, Other, undefined);
                             false -> undefined
                         end
-                    end),
-                    {Acc ++ [P#{native := Native} || P <- Programs], C1}
+                    end,
+                    Regex = maps:get(regex, C#c.env, re),
+                    Native = fun(Id) ->
+                        protovalidate_native:native(SetName, Name, RuleValue, Get, Regex, Id)
+                    end,
+                    {Acc ++ [P#{native := Native(Id)} || #{id := Id} = P <- Programs], C1}
             end
         end,
         {[], C0},

@@ -25,14 +25,36 @@ labels([], AllDigits) ->
     not AllDigits;
 labels([Label | Rest], _AllDigits) ->
     Len = byte_size(Label),
-    Valid =
+    case
         Len > 0 andalso Len =< 63 andalso
             binary:first(Label) =/= $- andalso binary:last(Label) =/= $- andalso
-            lists:all(fun is_label_char/1, binary_to_list(Label)),
-    Valid andalso labels(Rest, lists:all(fun is_digit/1, binary_to_list(Label))).
+            label_chars(Label, digits)
+    of
+        false -> false;
+        invalid -> false;
+        Kind -> labels(Rest, Kind =:= digits)
+    end.
 
-is_label_char(C) ->
-    (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) orelse is_digit(C) orelse C =:= $-.
+%% Whether a label is letters, digits and hyphens (`invalid' if not), and
+%% all digits (`digits') or not (`mixed').
+label_chars(<<C, Rest/binary>>, Kind) when C >= $0, C =< $9 ->
+    label_chars(Rest, Kind);
+label_chars(<<C, Rest/binary>>, _Kind) when C >= $a, C =< $z; C >= $A, C =< $Z; C =:= $- ->
+    label_chars(Rest, mixed);
+label_chars(<<_, _/binary>>, _Kind) ->
+    invalid;
+label_chars(<<>>, Kind) ->
+    Kind.
+
+all_digits(<<C, Rest/binary>>) when C >= $0, C =< $9 -> all_digits(Rest);
+all_digits(<<_, _/binary>>) -> false;
+all_digits(<<>>) -> true.
+
+%% The digits that start a binary, and what follows them.
+take_digits(S) -> split_binary(S, digits_length(S, 0)).
+
+digits_length(<<C, Rest/binary>>, N) when C >= $0, C =< $9 -> digits_length(Rest, N + 1);
+digits_length(_, N) -> N.
 
 is_digit(C) -> C >= $0 andalso C =< $9.
 
@@ -124,7 +146,7 @@ is_port_number(<<>>) ->
 is_port_number(<<$0, _, _/binary>>) ->
     false;
 is_port_number(S) ->
-    lists:all(fun is_digit/1, binary_to_list(S)) andalso byte_size(S) =< 5 andalso
+    all_digits(S) andalso byte_size(S) =< 5 andalso
         binary_to_integer(S) =< 65535.
 
 %%% IPv4
@@ -154,7 +176,7 @@ ipv4_part(S) ->
     end.
 
 octets(S, N, Acc) ->
-    {Digits, Rest} = take_while(fun is_digit/1, S),
+    {Digits, Rest} = take_digits(S),
     case decimal(Digits, 3, 255) of
         {ok, Octet} when N =:= 1 ->
             {ok, lists:reverse([Octet | Acc]), Rest};
@@ -182,7 +204,7 @@ decimal(Digits, _MaxDigits, Max) ->
     end.
 
 prefix_length(S, MaxDigits, Max) ->
-    case lists:all(fun is_digit/1, binary_to_list(S)) of
+    case all_digits(S) of
         true -> decimal(S, MaxDigits, Max);
         false -> error
     end.

@@ -10,7 +10,7 @@
 %% floats cannot hold them.
 -module(cel_expr_stdlib).
 
--export([call/4, defines/2, regex/2, regex_backend/1]).
+-export([call/4, defines/2, regex/2, matches/2, regex_backend/1]).
 
 -export_type([style/0, context/0, regex_backend/0, regex/0]).
 
@@ -865,6 +865,14 @@ regex_class_range(<<$-, Next, _/binary>> = Bin, Acc) when Next =/= $] ->
     end;
 regex_class_range(Rest, Acc) ->
     regex_class_body(Rest, false, Acc).
+
+%% @doc Whether a regular expression compiled by {@link regex/2} matches
+%% part of `S', as `matches' tests it. Fails with `{cel_expr_error,
+%% Message}' if the backend gives up, as `re' does on a match that
+%% backtracks too far.
+-spec matches(binary(), regex()) -> boolean().
+matches(S, Regex) ->
+    match(S, Regex).
 
 match(S, {regex, re, Compiled}) ->
     case re:run(S, Compiled, [{capture, none}, {match_limit, ?MATCH_LIMIT}, report_errors]) of

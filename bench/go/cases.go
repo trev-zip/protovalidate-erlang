@@ -125,6 +125,24 @@ func cases() []testCase {
 			Username: "Al",
 			Emails:   []string{"alice@example.com", "not an email"},
 		}},
+		{"formats_valid", true, &benchv1.Formats{
+			Hostname:    "api.example.com",
+			Ip:          "2001:db8::1",
+			Uri:         "https://example.com/path/to?q=1#frag",
+			Address:     "10.0.0.1",
+			HostAndPort: "example.com:8443",
+			Ulid:        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			Prefix:      "10.0.0.0/8",
+		}},
+		{"formats_invalid", false, &benchv1.Formats{
+			Hostname:    "-bad-.example.com",
+			Ip:          "999.1.1.1",
+			Uri:         "not a uri",
+			Address:     "",
+			HostAndPort: "example.com",
+			Ulid:        "01ARZ3NDEKTSV4RRFFQ69G5FAI",
+			Prefix:      "10.0.0.1/8",
+		}},
 		{"no_rules", true, &benchv1.NoRules{Name: "anything", Value: 1}},
 	}
 }

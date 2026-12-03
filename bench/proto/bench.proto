@@ -132,6 +132,17 @@ message Custom {
   }];
 }
 
+// Well-known string formats.
+message Formats {
+  string hostname = 1 [(buf.validate.field).string.hostname = true];
+  string ip = 2 [(buf.validate.field).string.ip = true];
+  string uri = 3 [(buf.validate.field).string.uri = true];
+  string address = 4 [(buf.validate.field).string.address = true];
+  string host_and_port = 5 [(buf.validate.field).string.host_and_port = true];
+  string ulid = 6 [(buf.validate.field).string.ulid = true];
+  string prefix = 7 [(buf.validate.field).string.ipv4_prefix = true];
+}
+
 // A message without rules, which needs no decoding.
 message NoRules {
   string name = 1;

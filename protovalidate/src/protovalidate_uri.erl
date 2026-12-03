@@ -98,9 +98,7 @@ relative_part(#u{i = Start} = U0) ->
 scheme(#u{i = Start} = U0) ->
     case alpha(U0) of
         {true, U1} ->
-            U2 = many(
-                fun(U) -> alt([fun alpha/1, fun digit/1, take($+), take($-), take($.)], U) end, U1
-            ),
+            U2 = span(scheme, U1),
             case peek($:, U2) of
                 true -> {true, U2};
                 false -> {false, U2#u{i = Start}}
@@ -152,9 +150,7 @@ is_authority_end(#u{s = S, i = I}) ->
 
 %% userinfo = *( unreserved / pct-encoded / sub-delims / ":" ), before "@".
 userinfo(#u{i = Start} = U0) ->
-    U1 = many(
-        fun(U) -> alt([fun unreserved/1, fun pct_encoded/1, fun sub_delims/1, take($:)], U) end, U0
-    ),
+    U1 = span(userinfo, U0),
     case peek($@, U1) of
         true -> {true, U1};
         false -> {false, U1#u{i = Start}}
@@ -194,7 +190,7 @@ pct_decode(<<>>, Acc) ->
 
 %% port = *DIGIT, up to the end of the authority.
 port(#u{i = Start} = U0) ->
-    U1 = many(fun digit/1, U0),
+    U1 = span(digit, U0),
     case is_authority_end(U1) of
         true -> {true, U1};
         false -> {false, U1#u{i = Start}}
@@ -229,7 +225,7 @@ ip_literal(#u{i = Start} = U0) ->
     end.
 
 ipv6_address(#u{s = S, i = Start} = U0) ->
-    #u{i = I} = U1 = many(fun(U) -> alt([fun hexdig/1, take($:)], U) end, U0),
+    #u{i = I} = U1 = span(ipv6, U0),
     case protovalidate_net:is_ip(binary:part(S, Start, I - Start), 6) of
         true -> {true, U1};
         false -> {false, U1#u{i = Start}}
@@ -244,7 +240,7 @@ ipv6addrz(#u{i = Start} = U0) ->
 
 %% ZoneID = 1*( unreserved / pct-encoded )
 zone_id(#u{i = Start} = U0) ->
-    #u{i = I} = U1 = many(fun(U) -> alt([fun unreserved/1, fun pct_encoded/1], U) end, U0),
+    #u{i = I} = U1 = span(zone_id, U0),
     case I > Start of
         true -> {true, U1};
         false -> {false, U1#u{i = Start}}
@@ -254,13 +250,10 @@ zone_id(#u{i = Start} = U0) ->
 ipv_future(#u{i = Start} = U0) ->
     case seq([take($v), fun hexdig/1], U0) of
         {true, U1} ->
-            U2 = many(fun hexdig/1, U1),
+            U2 = span(hexdig, U1),
             case take($., U2) of
                 {true, #u{i = Before} = U3} ->
-                    #u{i = After} =
-                        U4 = many(
-                            fun(U) -> alt([fun unreserved/1, fun sub_delims/1, take($:)], U) end, U3
-                        ),
+                    #u{i = After} = U4 = span(ipv_future, U3),
                     case After > Before of
                         true -> {true, U4};
                         false -> {false, U4#u{i = Start}}
@@ -275,10 +268,7 @@ ipv_future(#u{i = Start} = U0) ->
 %% reg-name = *( unreserved / pct-encoded / sub-delims ), up to a port or
 %% the end of the authority.
 reg_name(#u{s = S, i = Start} = U0) ->
-    #u{i = I} =
-        U1 = many(
-            fun(U) -> alt([fun unreserved/1, fun pct_encoded/1, fun sub_delims/1], U) end, U0
-        ),
+    #u{i = I} = U1 = span(reg_name, U0),
     case is_authority_end(U1) orelse binary:at(S, I) =:= $: of
         true -> {true, U1};
         false -> {false, U1#u{i = Start}}
@@ -351,7 +341,7 @@ path_empty(U) ->
 
 %% segment = *pchar
 segment(U) ->
-    {true, many(fun pchar/1, U)}.
+    {true, span(pchar, U)}.
 
 %% segment-nz = 1*pchar
 segment_nz(#u{i = Start} = U0) ->
@@ -362,11 +352,7 @@ segment_nz(#u{i = Start} = U0) ->
 
 %% segment-nz-nc = 1*( unreserved / pct-encoded / sub-delims / "@" )
 segment_nz_nc(#u{i = Start} = U0) ->
-    #u{i = I} =
-        U1 = many(
-            fun(U) -> alt([fun unreserved/1, fun pct_encoded/1, fun sub_delims/1, take($@)], U) end,
-            U0
-        ),
+    #u{i = I} = U1 = span(segment_nz_nc, U0),
     case I > Start of
         true -> {true, U1};
         false -> {false, U1#u{i = Start}}
@@ -374,11 +360,11 @@ segment_nz_nc(#u{i = Start} = U0) ->
 
 %% pchar = unreserved / pct-encoded / sub-delims / ":" / "@"
 pchar(U) ->
-    alt([fun unreserved/1, fun pct_encoded/1, fun sub_delims/1, take($:), take($@)], U).
+    one(pchar, U).
 
 %% query = *( pchar / "/" / "?" ), up to "#" or the end.
 query(#u{s = S, i = Start} = U0) ->
-    #u{i = I} = U1 = many(fun(U) -> alt([fun pchar/1, take($/), take($?)], U) end, U0),
+    #u{i = I} = U1 = span(query, U0),
     case I =:= byte_size(S) orelse binary:at(S, I) =:= $# of
         true -> {true, U1};
         false -> {false, U1#u{i = Start}}
@@ -386,7 +372,7 @@ query(#u{s = S, i = Start} = U0) ->
 
 %% fragment = *( pchar / "/" / "?" ), up to the end.
 fragment(#u{s = S, i = Start} = U0) ->
-    #u{i = I} = U1 = many(fun(U) -> alt([fun pchar/1, take($/), take($?)], U) end, U0),
+    #u{i = I} = U1 = span(query, U0),
     case I =:= byte_size(S) of
         true -> {true, U1};
         false -> {false, U1#u{i = Start}}
@@ -399,27 +385,97 @@ pct_encoded(#u{i = Start} = U0) ->
         {false, U} -> {false, U#u{i = Start}}
     end.
 
-%% unreserved = ALPHA / DIGIT / "-" / "." / "_" / "~"
-unreserved(U) ->
-    alt([fun alpha/1, fun digit/1, take($-), take($_), take($.), take($~)], U).
+alpha(U) -> one(alpha, U).
 
+hexdig(U) -> one(hexdig, U).
+
+%%% Character classes
+
+-define(ALPHA(C), (C >= $a andalso C =< $z orelse C >= $A andalso C =< $Z)).
+-define(DIGIT(C), (C >= $0 andalso C =< $9)).
+-define(HEXDIG(C), (?DIGIT(C) orelse C >= $a andalso C =< $f orelse C >= $A andalso C =< $F)).
+%% unreserved = ALPHA / DIGIT / "-" / "." / "_" / "~"
+-define(UNRESERVED(C),
+    (?ALPHA(C) orelse ?DIGIT(C) orelse C =:= $- orelse C =:= $. orelse C =:= $_ orelse C =:= $~)
+).
 %% sub-delims = "!" / "$" / "&" / "'" / "(" / ")" / "*" / "+" / "," / ";"
 %%            / "="
-sub_delims(U) ->
-    char_class(fun(C) -> lists:member(C, "!$&'()*+,;=") end, U).
+-define(SUB_DELIM(C),
+    (C =:= $! orelse C =:= $$ orelse C =:= $& orelse C =:= $' orelse C =:= $( orelse C =:= $) orelse
+        C =:= $* orelse C =:= $+ orelse C =:= $, orelse C =:= $; orelse C =:= $=)
+).
 
-alpha(U) -> char_class(fun(C) -> (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) end, U).
+%% The characters the rules repeat, which the combinators would take one
+%% alternative at a time: those a class has, and percent-encoded octets
+%% (pct-encoded = "%" HEXDIG HEXDIG) where it has them.
+in_class(alpha, C) ->
+    ?ALPHA(C);
+in_class(digit, C) ->
+    ?DIGIT(C);
+in_class(hexdig, C) ->
+    ?HEXDIG(C);
+%% ALPHA / DIGIT / "+" / "-" / "."
+in_class(scheme, C) ->
+    ?ALPHA(C) orelse ?DIGIT(C) orelse C =:= $+ orelse C =:= $- orelse C =:= $.;
+%% unreserved / pct-encoded / sub-delims / ":"
+in_class(userinfo, C) ->
+    ?UNRESERVED(C) orelse ?SUB_DELIM(C) orelse C =:= $:;
+%% HEXDIG / ":"
+in_class(ipv6, C) ->
+    ?HEXDIG(C) orelse C =:= $:;
+%% unreserved / pct-encoded
+in_class(zone_id, C) ->
+    ?UNRESERVED(C);
+%% unreserved / sub-delims / ":"
+in_class(ipv_future, C) ->
+    ?UNRESERVED(C) orelse ?SUB_DELIM(C) orelse C =:= $:;
+%% unreserved / pct-encoded / sub-delims
+in_class(reg_name, C) ->
+    ?UNRESERVED(C) orelse ?SUB_DELIM(C);
+%% unreserved / pct-encoded / sub-delims / "@"
+in_class(segment_nz_nc, C) ->
+    ?UNRESERVED(C) orelse ?SUB_DELIM(C) orelse C =:= $@;
+%% unreserved / pct-encoded / sub-delims / ":" / "@"
+in_class(pchar, C) ->
+    ?UNRESERVED(C) orelse ?SUB_DELIM(C) orelse C =:= $: orelse C =:= $@;
+%% pchar / "/" / "?"
+in_class(query, C) ->
+    ?UNRESERVED(C) orelse ?SUB_DELIM(C) orelse C =:= $: orelse C =:= $@ orelse C =:= $/ orelse
+        C =:= $?.
 
-digit(U) -> char_class(fun(C) -> C >= $0 andalso C =< $9 end, U).
+has_pct(userinfo) -> true;
+has_pct(zone_id) -> true;
+has_pct(reg_name) -> true;
+has_pct(segment_nz_nc) -> true;
+has_pct(pchar) -> true;
+has_pct(query) -> true;
+has_pct(_) -> false.
 
-hexdig(U) ->
-    char_class(
-        fun(C) ->
-            (C >= $0 andalso C =< $9) orelse (C >= $a andalso C =< $f) orelse
-                (C >= $A andalso C =< $F)
-        end,
-        U
-    ).
+%% One character of a class.
+one(Class, #u{s = S, i = I} = U) ->
+    case S of
+        <<_:I/binary, C, _/binary>> ->
+            case in_class(Class, C) of
+                true -> {true, U#u{i = I + 1}};
+                false when C =:= $% -> pct(Class, U);
+                false -> {false, U}
+            end;
+        _ ->
+            {false, U}
+    end.
+
+%% As many characters of a class as follow.
+span(Class, U0) ->
+    case one(Class, U0) of
+        {true, U} -> span(Class, U);
+        {false, U} -> U
+    end.
+
+pct(Class, U) ->
+    case has_pct(Class) of
+        true -> pct_encoded(U);
+        false -> {false, U}
+    end.
 
 double_slash(U0) ->
     case take($/, U0) of
@@ -437,17 +493,6 @@ take(C, #u{s = S, i = I} = U) ->
     case S of
         <<_:I/binary, C, _/binary>> -> {true, U#u{i = I + 1}};
         _ -> {false, U}
-    end.
-
-char_class(Pred, #u{s = S, i = I} = U) ->
-    case S of
-        <<_:I/binary, C, _/binary>> ->
-            case Pred(C) of
-                true -> {true, U#u{i = I + 1}};
-                false -> {false, U}
-            end;
-        _ ->
-            {false, U}
     end.
 
 peek(C, #u{s = S, i = I}) ->
@@ -472,11 +517,4 @@ alt([Rule | Rules], U0) ->
     case Rule(U0) of
         {true, _} = Found -> Found;
         {false, U} -> alt(Rules, U)
-    end.
-
-%% A rule as many times as it matches.
-many(Rule, U0) ->
-    case Rule(U0) of
-        {true, U} -> many(Rule, U);
-        {false, U} -> U
     end.

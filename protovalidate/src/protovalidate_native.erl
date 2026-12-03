@@ -10,9 +10,14 @@
 %% simpler, as for an exclusive range (`gt' above `lt').
 -module(protovalidate_native).
 
--export([predicate/4]).
+-export([native/6, predicate/5]).
 
--export_type([predicate/0]).
+-export_type([native/0, predicate/0]).
+
+%% A program's native check: `pass' if its expression would pass the
+%% value, `fail' if it would fail it with the rule's message, and
+%% `unknown' when the expression must run to tell, or to say why.
+-type native() :: fun((cel_expr_value:value()) -> pass | fail | unknown).
 
 -type predicate() :: fun((cel_expr_value:value()) -> boolean()).
 
@@ -31,20 +36,155 @@
     <<"double">>
 ]).
 
+%% @doc The native check of the program `Id' of the rule `Rule' (see
+%% {@link predicate/5}), or `undefined' if it has none. The formats'
+%% checks, and `email''s and `uuid''s, are exact: they call what the
+%% expressions call, so they tell failures too. The others are the
+%% predicates, which tell passes only.
+-spec native(
+    binary(),
+    binary(),
+    cel_expr_value:value(),
+    fun((binary()) -> cel_expr_value:value() | undefined),
+    cel_expr_stdlib:regex_backend(),
+    binary()
+) -> native() | undefined.
+native(<<"string">>, Rule, true, Get, Regex, Id) when is_binary(Id) ->
+    case exact(Rule, Id) of
+        undefined -> sound(predicate(<<"string">>, Rule, true, Get, Regex));
+        Exact -> Exact
+    end;
+native(Set, Rule, Value, Get, Regex, _Id) ->
+    sound(predicate(Set, Rule, Value, Get, Regex)).
+
+sound(undefined) ->
+    undefined;
+sound(Predicate) ->
+    fun(V) ->
+        case Predicate(V) of
+            true -> pass;
+            false -> unknown
+        end
+    end.
+
+%% A format's expressions: `string.RULE', which passes an empty value or a
+%% valid one, and `string.RULE_empty', which fails an empty value.
+exact(Rule, Id) ->
+    Main = <<"string.", Rule/binary>>,
+    Empty = <<Main/binary, "_empty">>,
+    case is_format(Rule) of
+        undefined ->
+            undefined;
+        Is when Id =:= Main, Rule =:= <<"uri_ref">> ->
+            verdict(Is);
+        Is when Id =:= Main ->
+            verdict(fun(V) -> V =:= <<>> orelse Is(V) end);
+        _Is when Id =:= Empty ->
+            verdict(fun(V) -> V =/= <<>> end);
+        _Is ->
+            undefined
+    end.
+
+verdict(Pass) ->
+    fun
+        (V) when is_binary(V) ->
+            case Pass(V) of
+                true -> pass;
+                false -> fail
+            end;
+        (_) ->
+            unknown
+    end.
+
+is_format(<<"email">>) -> fun protovalidate_net:is_email/1;
+is_format(<<"uuid">>) -> fun is_uuid/1;
+is_format(<<"uri_ref">>) -> fun protovalidate_uri:is_uri_ref/1;
+is_format(Rule) -> format(Rule).
+
 %% @doc The predicate of the rule `Rule' of the type-specific rules
 %% `Set' (a member of FieldRules' `type' oneof, such as `string'), whose
 %% value is `Value', with `Get' giving the other rules of the set (or
-%% `undefined' for those not set), or `undefined' if it has none.
+%% `undefined' for those not set), and patterns run on `Regex', or
+%% `undefined' if it has none.
 -spec predicate(
-    binary(), binary(), cel_expr_value:value(), fun(
-        (binary()) -> cel_expr_value:value() | undefined
-    )
+    binary(),
+    binary(),
+    cel_expr_value:value(),
+    fun((binary()) -> cel_expr_value:value() | undefined),
+    cel_expr_stdlib:regex_backend()
 ) -> predicate() | undefined.
-predicate(Set, Rule, Value, Get) ->
+predicate(Set, Rule, Value, Get, Regex) ->
     case lists:member(Set, ?NUMERIC) of
         true -> numeric(Rule, Value, Get);
+        false when Set =:= <<"string">> -> string(Rule, Value, Regex);
         false -> rule(Set, Rule, Value)
     end.
+
+%%% Strings' patterns and formats
+
+string(<<"pattern">>, Pattern, Regex) when is_binary(Pattern) ->
+    %% A pattern that does not compile fails the expressions as they run,
+    %% as does a match that the backend gives up on.
+    try cel_expr_stdlib:regex(Pattern, Regex) of
+        Compiled ->
+            fun(V) ->
+                try
+                    is_binary(V) andalso cel_expr_stdlib:matches(V, Compiled)
+                catch
+                    throw:{cel_expr_error, _} -> false
+                end
+            end
+    catch
+        throw:{cel_expr_error, _} -> undefined
+    end;
+string(<<"uri_ref">>, true, _Regex) ->
+    %% Its expressions take an empty value as a reference.
+    fun(V) -> is_binary(V) andalso protovalidate_uri:is_uri_ref(V) end;
+string(Rule, true, _Regex) ->
+    %% The formats' expressions fail an empty value too.
+    case format(Rule) of
+        undefined -> rule(<<"string">>, Rule, true);
+        Is -> fun(V) -> is_binary(V) andalso V =/= <<>> andalso Is(V) end
+    end;
+string(Rule, Value, _Regex) ->
+    rule(<<"string">>, Rule, Value).
+
+format(<<"hostname">>) ->
+    fun protovalidate_net:is_hostname/1;
+format(<<"ip">>) ->
+    fun(S) -> protovalidate_net:is_ip(S, 0) end;
+format(<<"ipv4">>) ->
+    fun(S) -> protovalidate_net:is_ip(S, 4) end;
+format(<<"ipv6">>) ->
+    fun(S) -> protovalidate_net:is_ip(S, 6) end;
+format(<<"uri">>) ->
+    fun protovalidate_uri:is_uri/1;
+format(<<"address">>) ->
+    fun(S) -> protovalidate_net:is_hostname(S) orelse protovalidate_net:is_ip(S, 0) end;
+format(<<"ip_with_prefixlen">>) ->
+    fun(S) -> protovalidate_net:is_ip_prefix(S, 0, false) end;
+format(<<"ipv4_with_prefixlen">>) ->
+    fun(S) -> protovalidate_net:is_ip_prefix(S, 4, false) end;
+format(<<"ipv6_with_prefixlen">>) ->
+    fun(S) -> protovalidate_net:is_ip_prefix(S, 6, false) end;
+format(<<"ip_prefix">>) ->
+    fun(S) -> protovalidate_net:is_ip_prefix(S, 0, true) end;
+format(<<"ipv4_prefix">>) ->
+    fun(S) -> protovalidate_net:is_ip_prefix(S, 4, true) end;
+format(<<"ipv6_prefix">>) ->
+    fun(S) -> protovalidate_net:is_ip_prefix(S, 6, true) end;
+format(<<"host_and_port">>) ->
+    fun(S) -> protovalidate_net:is_host_and_port(S, true) end;
+format(<<"tuuid">>) ->
+    fun is_tuuid/1;
+format(<<"ulid">>) ->
+    fun is_ulid/1;
+format(<<"protobuf_fqn">>) ->
+    fun is_fqn/1;
+format(<<"protobuf_dot_fqn">>) ->
+    fun is_dot_fqn/1;
+format(_) ->
+    undefined.
 
 %%% Numbers
 
@@ -248,4 +388,43 @@ is_hex(<<>>) ->
 is_hex(<<C, Rest/binary>>) when C >= $0, C =< $9; C >= $a, C =< $f; C >= $A, C =< $F ->
     is_hex(Rest);
 is_hex(_) ->
+    false.
+
+%% `^[0-9a-fA-F]{32}$'
+is_tuuid(S) -> byte_size(S) =:= 32 andalso is_hex(S).
+
+%% `^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$'
+is_ulid(<<First, Rest:25/binary>>) when First >= $0, First =< $7 ->
+    is_crockford(Rest);
+is_ulid(_) ->
+    false.
+
+is_crockford(<<>>) ->
+    true;
+is_crockford(<<C, _/binary>>) when C =:= $I; C =:= $L; C =:= $O; C =:= $U -> false;
+is_crockford(<<C, _/binary>>) when C =:= $i; C =:= $l; C =:= $o; C =:= $u -> false;
+is_crockford(<<C, Rest/binary>>) when C >= $0, C =< $9; C >= $A, C =< $Z; C >= $a, C =< $z ->
+    is_crockford(Rest);
+is_crockford(_) ->
+    false.
+
+%% `^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$'
+is_fqn(S) -> lists:all(fun is_ident/1, binary:split(S, <<".">>, [global])).
+
+%% `^\\.[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$'
+is_dot_fqn(<<$., S/binary>>) -> is_fqn(S);
+is_dot_fqn(_) -> false.
+
+is_ident(<<C, Rest/binary>>) when C >= $A, C =< $Z; C >= $a, C =< $z; C =:= $_ ->
+    is_ident_rest(Rest);
+is_ident(_) ->
+    false.
+
+is_ident_rest(<<>>) ->
+    true;
+is_ident_rest(<<C, Rest/binary>>) when
+    C >= $A, C =< $Z; C >= $a, C =< $z; C >= $0, C =< $9; C =:= $_
+->
+    is_ident_rest(Rest);
+is_ident_rest(_) ->
     false.

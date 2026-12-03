@@ -76,6 +76,72 @@ strings_test_() ->
         ?_assertEqual(undefined, predicate(<<"string">>, <<"not_contains">>, <<>>))
     ].
 
+pattern_test_() ->
+    Slug = predicate(<<"string">>, <<"pattern">>, <<"^[a-z0-9]+(-[a-z0-9]+)*$">>),
+    [
+        ?_assert(Slug(<<"hello-world-42">>)),
+        ?_assertNot(Slug(<<"Hello World">>)),
+        ?_assertNot(Slug({bytes, <<"hello">>})),
+        %% A pattern that does not compile is left to the expressions.
+        ?_assertEqual(undefined, predicate(<<"string">>, <<"pattern">>, <<"(">>)),
+        %% So is a match that re gives up on.
+        ?_assertNot(
+            (predicate(<<"string">>, <<"pattern">>, <<"^(\\w+\\s?)*$">>))(
+                <<(binary:copy(<<"a">>, 40))/binary, "!">>
+            )
+        )
+    ].
+
+formats_test_() ->
+    Format = fun(Rule) -> predicate(<<"string">>, Rule, true) end,
+    [
+        ?_assert((Format(<<"hostname">>))(<<"example.com">>)),
+        ?_assertNot((Format(<<"hostname">>))(<<>>)),
+        ?_assert((Format(<<"ipv4">>))(<<"192.168.0.1">>)),
+        ?_assertNot((Format(<<"ipv4">>))(<<"::1">>)),
+        ?_assert((Format(<<"address">>))(<<"::1">>)),
+        ?_assert((Format(<<"ipv4_prefix">>))(<<"10.0.0.0/8">>)),
+        ?_assertNot((Format(<<"ipv4_prefix">>))(<<"10.0.0.1/8">>)),
+        ?_assert((Format(<<"uri">>))(<<"https://example.com/a?b#c">>)),
+        %% Its expressions take an empty value as a reference.
+        ?_assert((Format(<<"uri_ref">>))(<<>>)),
+        ?_assert((Format(<<"host_and_port">>))(<<"example.com:443">>)),
+        ?_assertNot((Format(<<"host_and_port">>))(<<"example.com">>)),
+        ?_assert((Format(<<"tuuid">>))(<<"d9428888122b11e1b85c61cd3cbb3210">>)),
+        ?_assert((Format(<<"ulid">>))(<<"01ARZ3NDEKTSV4RRFFQ69G5FAV">>)),
+        ?_assertNot((Format(<<"ulid">>))(<<"81ARZ3NDEKTSV4RRFFQ69G5FAV">>)),
+        ?_assertNot((Format(<<"ulid">>))(<<"01ARZ3NDEKTSV4RRFFQ69G5FAI">>)),
+        ?_assert((Format(<<"protobuf_fqn">>))(<<"buf.validate.FieldRules">>)),
+        ?_assertNot((Format(<<"protobuf_fqn">>))(<<"buf..validate">>)),
+        ?_assert((Format(<<"protobuf_dot_fqn">>))(<<".buf.validate">>)),
+        ?_assertNot((Format(<<"protobuf_dot_fqn">>))(<<"buf.validate">>))
+    ].
+
+exact_test_() ->
+    Native = fun(Rule, Id) ->
+        protovalidate_native:native(<<"string">>, Rule, true, fun(_) -> undefined end, re, Id)
+    end,
+    Hostname = Native(<<"hostname">>, <<"string.hostname">>),
+    HostnameEmpty = Native(<<"hostname">>, <<"string.hostname_empty">>),
+    UriRef = Native(<<"uri_ref">>, <<"string.uri_ref">>),
+    MinLen = protovalidate_native:native(
+        <<"string">>, <<"min_len">>, {uint, 2}, fun(_) -> undefined end, re, <<"string.min_len">>
+    ),
+    [
+        ?_assertEqual(pass, Hostname(<<"example.com">>)),
+        %% An empty value is HostnameEmpty's to fail.
+        ?_assertEqual(pass, Hostname(<<>>)),
+        ?_assertEqual(fail, Hostname(<<"-bad-">>)),
+        ?_assertEqual(unknown, Hostname(null)),
+        ?_assertEqual(fail, HostnameEmpty(<<>>)),
+        ?_assertEqual(pass, HostnameEmpty(<<"x">>)),
+        ?_assertEqual(pass, UriRef(<<>>)),
+        ?_assertEqual(fail, UriRef(<<"%">>)),
+        %% The other rules' checks tell passes only.
+        ?_assertEqual(pass, MinLen(<<"ab">>)),
+        ?_assertEqual(unknown, MinLen(<<"a">>))
+    ].
+
 unique_test_() ->
     Unique = predicate(<<"repeated">>, <<"unique">>, true),
     [
@@ -90,6 +156,6 @@ predicate(Set, Rule, Value) ->
     predicate(Set, Rule, Value, #{}).
 
 predicate(Set, Rule, Value, Others) ->
-    protovalidate_native:predicate(Set, Rule, Value, fun(Name) ->
-        maps:get(Name, Others, undefined)
-    end).
+    protovalidate_native:predicate(
+        Set, Rule, Value, fun(Name) -> maps:get(Name, Others, undefined) end, re
+    ).
