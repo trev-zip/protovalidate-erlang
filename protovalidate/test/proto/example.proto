@@ -41,3 +41,16 @@ message BadRule {
 message Words {
   string text = 1 [(buf.validate.field).string.pattern = "^(\\w+\\s?)*$"];
 }
+
+// A type whose rules are all in a type it contains.
+message Account {
+  Address address = 1;
+}
+
+// A type whose fields are of types without rules, which leave it nothing to check.
+message Bundle {
+  NoRules one = 1;
+  repeated NoRules many = 2;
+  map<string, NoRules> by_name = 3;
+  Bundle self = 4;
+}

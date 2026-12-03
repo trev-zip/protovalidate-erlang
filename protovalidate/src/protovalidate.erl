@@ -34,7 +34,7 @@
 %% that wants it depends on (see {@link cel_expr}).
 -module(protovalidate).
 
--export([new/1, new/2, compile/2, validate/2, validate/3]).
+-export([new/1, new/2, compile/2, has_rules/1, validate/2, validate/3]).
 
 -export_type([validator/0, compiled/0, error/0, options/0]).
 
@@ -50,6 +50,11 @@
     plans := protovalidate_compiler:plans(),
     provider := cel_expr_provider:provider()
 }.
+
+%% The plan of a type with nothing to check, whose messages need not be
+%% decoded. The compiler leaves out nested types that have nothing to check,
+%% however deep, so a type's plan is this exactly when it has no rules.
+-define(NOTHING, #{error => undefined, cel => [], oneofs => [], fields => []}).
 
 -type error() ::
     {validation, [protovalidate_violations:violation()]}
@@ -92,12 +97,18 @@ compile(#{provider := Provider, regex := Regex}, Type) ->
         {error, _} = Error -> Error
     end.
 
+%% @doc Whether a compiled type has any rules to check, its own or those
+%% of the types it contains. Without any, {@link validate/2} passes every
+%% message without decoding it, so a caller can skip checking the type's
+%% messages altogether. A rule that cannot be compiled is a rule to check,
+%% as it fails the messages that reach it.
+-spec has_rules(compiled()) -> boolean().
+has_rules(#{type := Type, plans := Plans}) ->
+    map_get(Type, Plans) =/= ?NOTHING.
+
 %% @doc Checks an encoded message of a compiled type.
 -spec validate(compiled(), binary()) -> ok | {error, error()}.
-validate(#{type := Type, plans := Plans}, _Encoded) when
-    map_get(Type, Plans) =:= #{error => undefined, cel => [], oneofs => [], fields => []}
-->
-    %% A type with nothing to check, whose messages need not be decoded.
+validate(#{type := Type, plans := Plans}, _Encoded) when map_get(Type, Plans) =:= ?NOTHING ->
     ok;
 validate(#{type := Type, plans := Plans, provider := Provider}, Encoded) ->
     case cel_expr_pb:message(Provider, Type, Encoded) of

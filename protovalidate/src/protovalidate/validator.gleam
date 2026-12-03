@@ -76,6 +76,14 @@ pub fn compile(
   type_name: String,
 ) -> Result(Compiled, String)
 
+/// Whether a compiled type has any rules to check, its own or those of the
+/// types it contains. Without any, `validate` passes every message without
+/// decoding it, so a caller can skip checking the type's messages
+/// altogether. A rule that cannot be compiled is a rule to check, as it
+/// fails the messages that reach it.
+@external(erlang, "protovalidate", "has_rules")
+pub fn has_rules(compiled: Compiled) -> Bool
+
 /// Checks an encoded message of a compiled type.
 @external(erlang, "protovalidate_gleam_ffi", "validate")
 pub fn validate(compiled: Compiled, encoded: BitArray) -> Result(Nil, Error)

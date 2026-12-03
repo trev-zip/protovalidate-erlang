@@ -115,10 +115,27 @@ message_rule_test() ->
         Violation
     ).
 
-no_rules_test() ->
+no_rules_test_() ->
     %% A type without rules passes without being decoded.
-    {ok, Compiled} = protovalidate:compile(validator(), <<"example.v1.NoRules">>),
-    ?assertEqual(ok, protovalidate:validate(Compiled, <<255, 255>>)).
+    [
+        ?_assertEqual(ok, protovalidate:validate(compile(Type), <<255, 255>>))
+     || Type <- [<<"example.v1.NoRules">>, <<"example.v1.Bundle">>]
+    ].
+
+has_rules_test_() ->
+    [
+        {Type, ?_assertEqual(Expected, protovalidate:has_rules(compile(Type)))}
+     || {Type, Expected} <- [
+            {<<"example.v1.User">>, true},
+            %% Rules only in a contained type.
+            {<<"example.v1.Account">>, true},
+            %% A rule that does not compile, which is still reported.
+            {<<"example.v1.BadRule">>, true},
+            {<<"example.v1.NoRules">>, false},
+            %% Fields, items and values of types without rules, and itself.
+            {<<"example.v1.Bundle">>, false}
+        ]
+    ].
 
 compilation_error_test() ->
     %% A rule that does not compile fails the messages that reach it.
@@ -221,6 +238,10 @@ provider() ->
     {ok, Encoded} = file:read_file(filename:join([Dir, "proto", "fixtures.binpb"])),
     {ok, Provider} = cel_expr_pb:provider(Encoded),
     Provider.
+
+compile(Type) ->
+    {ok, Compiled} = protovalidate:compile(validator(), Type),
+    Compiled.
 
 validator() ->
     {ok, Validator} = protovalidate:new(provider(), #{regex => regex_backend()}),

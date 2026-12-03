@@ -115,6 +115,19 @@ pub fn new_test() {
   let assert Error(_) = validator.new(<<1, 2, 3>>)
 }
 
+pub fn has_rules_test() {
+  let validator = validator.from_provider(provider())
+  let has_rules = fn(type_name) {
+    let assert Ok(compiled) = validator.compile(validator, type_name)
+    validator.has_rules(compiled)
+  }
+  has_rules("example.v1.User") |> should.be_true
+  has_rules("example.v1.Account") |> should.be_true
+  has_rules("example.v1.BadRule") |> should.be_true
+  has_rules("example.v1.NoRules") |> should.be_false
+  has_rules("example.v1.Bundle") |> should.be_false
+}
+
 pub fn compilation_error_test() {
   let assert Error(validator.Compilation(_)) =
     validate("example.v1.BadRule", "example.v1.BadRule{value: 'x'}")
