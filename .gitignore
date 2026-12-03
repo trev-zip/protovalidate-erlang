@@ -27,3 +27,6 @@ build/
 
 # go
 /bench/go/gen/
+
+# expert
+.expert/
