@@ -29,6 +29,7 @@
 
 -type field_plan() :: #{
     name := binary(),
+    descriptor := cel_expr_pb_descriptor:field(),
     element := protovalidate_violations:element(),
     any := boolean(),
     required := boolean(),
@@ -190,6 +191,7 @@ build_field(#{name := Name} = Field, InMessageOneof, C0) ->
     Required = get(C0, Rules0, <<"required">>, false),
     Plan0 = #{
         name => Name,
+        descriptor => Field,
         element => element(Field),
         any => is_any(Field),
         required => Required,

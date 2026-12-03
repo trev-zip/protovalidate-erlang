@@ -5,8 +5,10 @@
 %% variables, the candidates a qualified name may refer to in the
 %% container, types and enum values, functions, and regular expressions
 %% with constant patterns. Calls of standard functions whose arguments are
-%% all constant are evaluated while planning, unless they fail, so that
-%% their errors still happen only if evaluation reaches them.
+%% all constant, and selections and `has()' tests of constants, are
+%% evaluated while planning, unless they fail, so that their errors still
+%% happen only if evaluation reaches them; so are `&&', `||' and `?:' with
+%% sides that decide them.
 %%
 %% Errors are thrown as `{cel_expr_error, Message}' and caught where CEL
 %% absorbs them: `false && error' is `false', `true || error' is `true',
@@ -177,7 +179,7 @@ p({select, _, Operand, Field, false} = Expr, Scope, Env) ->
     end;
 p({select, _, Operand, Field, true}, Scope, Env) ->
     Provider = Env#env.provider,
-    unary(p(Operand, Scope, Env), fun(Value) -> has(Value, Field, Provider) end, false);
+    unary(p(Operand, Scope, Env), fun(Value) -> has(Value, Field, Provider) end, true);
 p({call, _, undefined, <<"_&&_">>, [L, R]}, Scope, Env) ->
     logic(false, p(L, Scope, Env), p(R, Scope, Env));
 p({call, _, undefined, <<"_||_">>, [L, R]}, Scope, Env) ->
@@ -185,13 +187,17 @@ p({call, _, undefined, <<"_||_">>, [L, R]}, Scope, Env) ->
 p({call, _, undefined, <<"_?_:_">>, [C, T, F]}, Scope, Env) ->
     conditional(p(C, Scope, Env), p(T, Scope, Env), p(F, Scope, Env));
 p({call, _, undefined, <<"@not_strictly_false">>, [A]}, Scope, Env) ->
-    Plan = p(A, Scope, Env),
-    {dyn, fun(Act) ->
-        case try_run(Plan, Act) of
-            false -> false;
-            _ -> true
-        end
-    end};
+    case p(A, Scope, Env) of
+        {const, Value} ->
+            {const, Value =/= false};
+        Plan ->
+            {dyn, fun(Act) ->
+                case try_run(Plan, Act) of
+                    false -> false;
+                    _ -> true
+                end
+            end}
+    end;
 p(
     {call, _, undefined, <<"cel.@block">>, [{list, _, Slots, []}, Body]},
     Scope,
@@ -510,7 +516,17 @@ optional_result(Other) ->
 %%% Logic
 
 %% `&&' (`Absorbing' false) or `||' (true): the absorbing value wins over
-%% errors on either side.
+%% errors on either side. A constant side is folded: an absorbing one is
+%% the result, and a boolean other one leaves the other side, which must
+%% be a boolean.
+logic(Absorbing, {const, Absorbing}, _R) ->
+    {const, Absorbing};
+logic(Absorbing, _L, {const, Absorbing}) ->
+    {const, Absorbing};
+logic(_Absorbing, {const, Left}, R) when is_boolean(Left) ->
+    boolean(R);
+logic(_Absorbing, L, {const, Right}) when is_boolean(Right) ->
+    boolean(L);
 logic(Absorbing, L, R) ->
     {dyn, fun(Act) ->
         case try_run(L, Act) of
@@ -530,9 +546,26 @@ logic_error(Left, _Right) when not is_boolean(Left) -> err(no_overload_message(L
 logic_error(_Left, {'$error', Error}) -> Error;
 logic_error(_Left, Right) -> err(no_overload_message(Right)).
 
+%% A plan whose value must be a boolean, as an operand of `&&' or `||'.
+boolean({const, Value}) when is_boolean(Value) ->
+    {const, Value};
+boolean({const, Value}) ->
+    failing(err(no_overload_message(Value)));
+boolean(Plan) ->
+    {dyn, fun(Act) ->
+        case run(Plan, Act) of
+            Value when is_boolean(Value) -> Value;
+            Value -> throw(err(no_overload_message(Value)))
+        end
+    end}.
+
 no_overload_message(Value) ->
     <<"no such overload: logical operator on ", (cel_expr_value:type_name(Value))/binary>>.
 
+conditional({const, true}, T, _F) ->
+    T;
+conditional({const, false}, _T, F) ->
+    F;
 conditional(C, T, F) ->
     {dyn, fun(Act) ->
         case run(C, Act) of

@@ -103,7 +103,10 @@ validate(#{type := Type, plans := Plans, provider := Provider}, Encoded) ->
     case cel_expr_pb:message(Provider, Type, Encoded) of
         {ok, Message} ->
             Ctx = #{
-                plans => Plans, provider => Provider, now => {timestamp, os:system_time(nanosecond)}
+                plans => Plans,
+                provider => Provider,
+                pool => cel_expr_pb:pool(Provider),
+                now => {timestamp, os:system_time(nanosecond)}
             },
             try eval_message(Type, Message, Ctx) of
                 [] -> ok;
@@ -175,8 +178,8 @@ oneof({oneof, Name, Members}, Message, Ctx) ->
 
 field(#{error := Error}, _Message, _Ctx) when Error =/= undefined ->
     throw({?MODULE, {compilation, Error}});
-field(#{name := Name} = Plan, Message, Ctx) ->
-    Has = has(Message, Name, Ctx),
+field(Plan, Message, Ctx) ->
+    {Has, Value} = read(Plan, Message, Ctx),
     #{required := Required, has_presence := HasPresence, ignore := Ignore} = Plan,
     if
         Required, not Has ->
@@ -191,17 +194,25 @@ field(#{name := Name} = Plan, Message, Ctx) ->
         not Has, HasPresence orelse Ignore =:= 1 ->
             [];
         true ->
-            value(maps:get(value, Plan), field_value(Plan, Message, Ctx), Ctx)
+            value(maps:get(value, Plan), Value, Ctx)
     end.
 
 has({message, Type, Raw}, Name, #{provider := Provider}) ->
     cel_expr_provider:has_field(Provider, Type, Raw, Name).
 
-%% A field's value: an Any's kept encoded, as its rules read its type URL,
-%% singular (`null' when unset) or repeated.
-field_value(
-    #{any := true, element := #{field_number := N}, has_presence := Singular}, Message, _Ctx
-) ->
+%% Whether a message has a field, and the field's value: an Any's kept
+%% encoded, as its rules read its type URL, singular (`null' when unset) or
+%% repeated.
+read(#{any := true, name := Name} = Plan, Message, Ctx) ->
+    {has(Message, Name, Ctx), any_value(Plan, Message)};
+read(#{descriptor := Descriptor}, Message, #{pool := Pool}) ->
+    try
+        cel_expr_pb:read_field(Pool, Descriptor, Message)
+    catch
+        throw:{cel_expr_error, Error} -> runtime_error(Error)
+    end.
+
+any_value(#{element := #{field_number := N}, has_presence := Singular}, Message) ->
     Raws = maps:get(N, cel_expr_pb:wire_index(Message), []),
     Payloads = [B || {bytes, B} <- Raws],
     length(Payloads) =:= length(Raws) orelse runtime_error(<<"malformed google.protobuf.Any">>),
@@ -209,12 +220,6 @@ field_value(
         {true, []} -> null;
         {true, _} -> {any_raw, iolist_to_binary(Payloads)};
         {false, _} -> [{any_raw, P} || P <- Payloads]
-    end;
-field_value(#{name := Name}, {message, Type, Raw}, #{provider := Provider}) ->
-    try
-        cel_expr_provider:field(Provider, Type, Raw, Name)
-    catch
-        throw:{cel_expr_error, Error} -> runtime_error(Error)
     end.
 
 %%% Values

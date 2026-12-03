@@ -50,6 +50,36 @@ constants_test() ->
     {ok, Shadow} = cel_expr:compile(<<"[1].map(rules, rules)">>, #{constants => #{<<"rules">> => 2}}),
     ?assertEqual({ok, [1]}, cel_expr:eval(Shadow, #{})).
 
+folding_test_() ->
+    %% has() tests of constants, and the &&, || and ?: they decide, are
+    %% folded, with the errors evaluation would give.
+    Rules = #{constants => #{<<"rules">> => #{<<"min">> => 2}}},
+    Eval = fun(Source, Activation) ->
+        {ok, Program} = cel_expr:compile(Source, Rules),
+        cel_expr:eval(Program, Activation)
+    end,
+    NotBool = {error, <<"no such overload: logical operator on int">>},
+    Bad = {error, <<"unavailable">>},
+    [
+        ?_assertEqual({ok, true}, Eval(<<"!has(rules.max) && x >= rules.min">>, #{<<"x">> => 3})),
+        ?_assertEqual({ok, 1}, Eval(<<"has(rules.min) ? x : y">>, #{<<"x">> => 1})),
+        ?_assertEqual({ok, 2}, Eval(<<"has(rules.max) ? x : y">>, #{<<"y">> => 2})),
+        ?_assertEqual(NotBool, Eval(<<"has(rules.min) && x">>, #{<<"x">> => 1})),
+        ?_assertEqual(NotBool, Eval(<<"x || has(rules.max)">>, #{<<"x">> => 1})),
+        ?_assertEqual(NotBool, Eval(<<"true && 1">>, #{})),
+        ?_assertEqual(
+            Bad, Eval(<<"has(rules.min) && x">>, #{<<"x">> => {error, <<"unavailable">>}})
+        ),
+        ?_assertEqual(
+            {ok, false}, Eval(<<"x && has(rules.max)">>, #{<<"x">> => {error, <<"unavailable">>}})
+        ),
+        ?_assertEqual({ok, true}, Eval(<<"x || has(rules.min)">>, #{<<"x">> => 1})),
+        ?_assertEqual({ok, true}, Eval(<<"[1].all(e, has(rules.min))">>, #{})),
+        ?_assertEqual(
+            {error, <<"type 'int' has no field 'f'">>}, Eval(<<"false || has(rules.min.f)">>, #{})
+        )
+    ].
+
 %%% Errors
 
 lazy_constant_errors_test() ->

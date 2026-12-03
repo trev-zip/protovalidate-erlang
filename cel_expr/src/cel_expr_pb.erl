@@ -27,7 +27,7 @@
 
 -behaviour(cel_expr_provider).
 
--export([provider/1, pool/1, message/3, encode/1, wire_index/1, cel_type/2]).
+-export([provider/1, pool/1, message/3, read_field/3, encode/1, wire_index/1, cel_type/2]).
 -export([field/4, has_field/4, new_message/3, find_type/2, find_enum_value/2, equal/4, field_type/3]).
 
 -export_type([raw/0]).
@@ -95,6 +95,25 @@ message({?MODULE, Key}, Type, Encoded) ->
         error ->
             {error, <<"unknown message type: ", Type/binary>>}
     end.
+
+%% @doc Whether a message has a field, as `has()' tests it, and the field's
+%% value, read with the field's descriptor from the provider's descriptors
+%% ({@link pool/1}), for a reader that has looked them up beforehand. Fails
+%% with `{cel_expr_error, Message}' if the field's encoding is malformed.
+-spec read_field(
+    cel_expr_pb_descriptor:pool(), cel_expr_pb_descriptor:field(), cel_expr_value:value()
+) ->
+    {boolean(), cel_expr_value:value()}.
+read_field(Pool, #{number := N} = Field, {message, _Type, {pb, _, Index}}) ->
+    Raws = maps:get(N, Index, []),
+    Value = field_value(Pool, Field, Raws),
+    {present(Field, Raws, Value), Value}.
+
+%% has/3, from a field's value.
+present(#{cardinality := repeated}, _Raws, Value) -> Value =/= [] andalso Value =/= #{};
+present(#{presence := explicit}, Raws, _Value) -> Raws =/= [];
+present(_Field, [], _Value) -> false;
+present(#{type := Type}, _Raws, Value) -> Value =/= zero(scalar_type(Type)).
 
 %% @doc The encoding of a message value.
 -spec encode(cel_expr_value:value()) -> binary().
