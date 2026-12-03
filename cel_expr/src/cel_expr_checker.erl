@@ -51,16 +51,12 @@
 -spec check(cel_expr_ast:ast(), env()) -> {ok, checked()} | {error, [cel_expr:parse_error()]}.
 check(#{expr := Expr, source_info := SourceInfo}, Env) ->
     Extensions = maps:get(extensions, Env, []),
-    Overloads =
-        cel_expr_decls:standard() ++
-            lists:append([cel_expr_decls:extension(X) || X <- lists:usort(Extensions)]) ++
-            maps:get(functions, Env, []),
     Functions = lists:foldl(
         fun({Name, _, _, _} = O, Acc) ->
             maps:update_with(Name, fun(Os) -> Os ++ [O] end, [O], Acc)
         end,
-        #{},
-        Overloads
+        declared(lists:usort(Extensions)),
+        maps:get(functions, Env, [])
     ),
     C0 = #c{
         variables = maps:get(variables, Env),
@@ -79,6 +75,30 @@ check(#{expr := Expr, source_info := SourceInfo}, Env) ->
             {ok, #{types => Types, output => maps:get(cel_expr_ast:id(Expr), Types)}};
         Errors ->
             {error, errors(lists:reverse(Errors), SourceInfo)}
+    end.
+
+%% The overloads of the standard functions and of the extensions', by
+%% name, in declaration order: indexed once per set of extensions (and
+%% version of the declarations) and kept.
+declared(Extensions) ->
+    Key = {?MODULE, Extensions, cel_expr_decls:module_info(md5)},
+    case persistent_term:get(Key, undefined) of
+        undefined ->
+            Overloads =
+                cel_expr_decls:standard() ++
+                    lists:append([cel_expr_decls:extension(X) || X <- Extensions]),
+            Reversed = lists:foldl(
+                fun({Name, _, _, _} = O, Acc) ->
+                    maps:update_with(Name, fun(Os) -> [O | Os] end, [O], Acc)
+                end,
+                #{},
+                Overloads
+            ),
+            Functions = maps:map(fun(_, Os) -> lists:reverse(Os) end, Reversed),
+            persistent_term:put(Key, Functions),
+            Functions;
+        Functions ->
+            Functions
     end.
 
 errors(Errors, #{positions := Positions, line_offsets := LineOffsets}) ->
@@ -536,7 +556,12 @@ combine(Acc, T) ->
 
 %% An overload's types with its type parameters as fresh variables.
 instantiate(Types, C0) ->
-    Params = lists:usort(lists:append([params_in(T) || T <- Types])),
+    case lists:usort(lists:append([params_in(T) || T <- Types])) of
+        [] -> {Types, C0};
+        Params -> instantiate(Types, Params, C0)
+    end.
+
+instantiate(Types, Params, C0) ->
     {Subs, C1} = lists:mapfoldl(
         fun(P, C) ->
             {Var, C2} = new_var(C),

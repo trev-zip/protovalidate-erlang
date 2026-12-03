@@ -73,7 +73,11 @@
 parse(Source, Options) ->
     case unicode:characters_to_list(Source) of
         Chars when is_list(Chars) ->
-            LineOffsets = line_offsets(Chars),
+            LineOffsets =
+                case binary:match(Source, <<"\n">>) of
+                    nomatch -> [0];
+                    _ -> line_offsets(Chars)
+                end,
             Size = length(Chars),
             Limit = maps:get(max_code_points, Options, 100000),
             case Size > Limit of
@@ -128,7 +132,7 @@ parse(Source, LineOffsets, Options) ->
             {error, errors([{Off, Message}], LineOffsets)}
     end.
 
-%% The offsets at which each line starts.
+%% The offsets at which each line starts, in code points.
 line_offsets(Chars) ->
     [0 | [I + 1 || {I, $\n} <- lists:enumerate(0, Chars)]].
 
