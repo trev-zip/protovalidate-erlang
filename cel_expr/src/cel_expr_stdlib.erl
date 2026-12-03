@@ -41,6 +41,12 @@
 %% re's limits on backtracking, which stop a pattern from taking time
 %% exponential in its subject.
 -define(MATCH_LIMIT, 1000000).
+-define(IS_HEX(C),
+    ((C >= $0 andalso C =< $9) orelse (C >= $a andalso C =< $f) orelse
+        (C >= $A andalso C =< $F))
+).
+%% What would begin a POSIX class or collating element in a class.
+-define(IS_POSIX_START(C), (C =:= $: orelse C =:= $. orelse C =:= $=)).
 
 %% @doc Whether the standard library has a function called `Name' in
 %% `Style'.
@@ -432,18 +438,18 @@ regex_backend(Backend) ->
     {error, iolist_to_binary(io_lib:format("unknown regex backend: ~p", [Backend]))}.
 
 %% @doc Compiles a regular expression with RE2 syntax, as CEL's `matches'
-%% takes, on a backend: `re' refuses what it would run with another
-%% meaning, and `re2' what RE2 refuses.
+%% takes, on a backend: `re' runs it with RE2's meaning, refusing what it
+%% cannot, and `re2' refuses what RE2 refuses.
 -spec regex(binary(), regex_backend()) -> regex().
 regex(Pattern, re) ->
-    case unsupported_regex(Pattern) of
-        false ->
-            case re:compile(Pattern, [unicode, dollar_endonly]) of
+    case translate_regex(Pattern) of
+        {ok, Translated} ->
+            case re:compile(Translated, [unicode, dollar_endonly]) of
                 {ok, Compiled} -> {regex, re, Compiled};
                 {error, {Reason, _}} -> regex_error(Pattern, Reason)
             end;
-        Construct ->
-            regex_error(Pattern, ["unsupported construct ", Construct])
+        {error, Reason} ->
+            regex_error(Pattern, Reason)
     end;
 regex(Pattern, re2) ->
     try re2:compile(Pattern) of
@@ -463,67 +469,402 @@ regex_error(Pattern, Reason) ->
         unicode:characters_to_binary(["invalid regular expression '", Pattern, "': ", Reason])
     ).
 
-%% The first construct of a pattern that RE2 does not have, or that means
-%% something else to RE2: lookaround, backreferences, atomic and possessive
-%% groups, recursion, conditionals and the like. Character classes are
-%% skipped, as these mean nothing special in them.
-unsupported_regex(Pattern) ->
-    scan_regex(Pattern, none).
+%% A pattern of RE2's syntax rewritten so that OTP's re runs it with RE2's
+%% meaning, or why it cannot be: a construct that RE2 does not have, which
+%% re might run with another meaning (lookarounds, backreferences, atomic
+%% groups, possessive quantifiers, PCRE's escapes and options and the
+%% like), or a repetition RE2 refuses as too large. Escapes, groups and
+%% POSIX classes are checked against what RE2 has, and these are
+%% rewritten, as PCRE reads them otherwise:
+%%
+%% - a `{' that does not begin a repetition as RE2 reads one (`{n}', `{n,}'
+%%   or `{n,m}', without spaces or leading zeros), which is a literal `{',
+%%   as PCRE would read `{,n}' and `{ n }' as repetitions;
+%% - `\s', `\S' and `\v', whose whitespace has no vertical tab to RE2;
+%% - octal escapes, which PCRE might read as backreferences;
+%% - a `-' after `\d', `[:alpha:]' and the like in a class, which is a
+%%   literal `-' to RE2, and an error to PCRE, and a class that begins with
+%%   `:', `.' or `=', which PCRE refuses as a POSIX class out of place;
+%% - `^' in multi-line mode, which PCRE does not match after a newline that
+%%   ends the subject;
+%% - `^', `$', `\b', `\B', `\A' and `\z', which RE2 repeats and PCRE refuses
+%%   to, in a group of their own.
+-spec translate_regex(binary()) -> {ok, binary()} | {error, unicode:chardata()}.
+translate_regex(Pattern) ->
+    translate_regex(Pattern, none, [{1, false}], []).
 
-%% `Prev' is whether the last token outside a class was a quantifier.
-scan_regex(<<>>, _Prev) ->
-    false;
-scan_regex(<<$\\, C, Rest/binary>>, _Prev) ->
-    case (C >= $1 andalso C =< $9) orelse lists:member(C, "gGkKZXRhHvVNC") of
-        true -> <<$\\, C>>;
-        false -> scan_regex(Rest, none)
+%% `Prev' is what came last outside a class: `quantifier', `{atom, N}',
+%% whose repetitions are nested to a product of `N', or `none'. `Groups' is
+%% each open group's, innermost first: the largest product of nested
+%% repetitions in it, which RE2 refuses over 1000, and whether it is in
+%% multi-line mode.
+translate_regex(<<>>, _Prev, _Groups, Acc) ->
+    {ok, iolist_to_binary(lists:reverse(Acc))};
+translate_regex(<<"\\Q", Rest/binary>>, Prev, Groups, Acc) ->
+    %% Literal text, to the next \E, as both read it.
+    {Literal, After} =
+        case binary:split(Rest, <<"\\E">>) of
+            [L, A] -> {L, A};
+            [L] -> {L, <<>>}
+        end,
+    Prev1 =
+        case Literal of
+            <<>> -> Prev;
+            _ -> {atom, 1}
+        end,
+    translate_regex(After, Prev1, Groups, [[<<"\\Q">>, Literal, <<"\\E">>] | Acc]);
+translate_regex(<<"\\C", _/binary>>, _Prev, _Groups, _Acc) ->
+    %% Any byte, which re cannot match in a UTF-8 subject.
+    unsupported(<<"\\C">>);
+translate_regex(<<$\\, Rest/binary>>, _Prev, Groups, Acc) ->
+    case regex_escape(Rest, outside) of
+        {ok, Out, After} -> translate_regex(After, {atom, 1}, Groups, [Out | Acc]);
+        {error, _} = Error -> Error
     end;
-scan_regex(<<$[, Rest/binary>>, _Prev) ->
-    case skip_class(Rest) of
-        {ok, After} -> scan_regex(After, none);
-        {unsupported, Construct} -> Construct
+translate_regex(<<$[, Rest/binary>>, _Prev, Groups, Acc) ->
+    case regex_class(Rest) of
+        {ok, Out, After} -> translate_regex(After, {atom, 1}, Groups, [[$[ | Out] | Acc]);
+        {error, _} = Error -> Error
     end;
-scan_regex(<<"(?", C, _/binary>> = Bin, _Prev) when
-    C =:= $=; C =:= $!; C =:= $>; C =:= $|; C =:= $R; C =:= $+; C =:= $&; C =:= $(; C >= $0, C =< $9
+translate_regex(<<"(?", Rest/binary>>, Prev, Groups, Acc) ->
+    case regex_group(Rest) of
+        {named, Out, After} ->
+            [{_, Multiline} | _] = Groups,
+            translate_regex(After, none, [{1, Multiline} | Groups], [[<<"(?">>, Out] | Acc]);
+        {group, Out, After} ->
+            [{_, Multiline} | _] = Groups,
+            Frame = {1, regex_multiline(Out, Multiline)},
+            translate_regex(After, none, [Frame | Groups], [[<<"(?">>, Out] | Acc]);
+        {flags, Out, After} ->
+            [{Max, Multiline} | Outer] = Groups,
+            Groups1 = [{Max, regex_multiline(Out, Multiline)} | Outer],
+            translate_regex(After, Prev, Groups1, [[<<"(?">>, Out] | Acc]);
+        {error, _} = Error ->
+            Error
+    end;
+translate_regex(<<"(*", _/binary>>, _Prev, _Groups, _Acc) ->
+    unsupported(<<"(*">>);
+translate_regex(<<$(, Rest/binary>>, _Prev, [{_, Multiline} | _] = Groups, Acc) ->
+    translate_regex(Rest, none, [{1, Multiline} | Groups], [$( | Acc]);
+translate_regex(<<$), Rest/binary>>, _Prev, [{Inner, _}, {Outer, Multiline} | Groups], Acc) ->
+    translate_regex(Rest, {atom, Inner}, [{max(Inner, Outer), Multiline} | Groups], [$) | Acc]);
+translate_regex(<<$^, Rest/binary>>, _Prev, [{_, true} | _] = Groups, Acc) ->
+    translate_regex(Rest, {atom, 1}, Groups, [<<"(?:^|(?<=\n))">> | Acc]);
+translate_regex(<<C, Rest/binary>>, _Prev, Groups, Acc) when C =:= $^; C =:= $$ ->
+    translate_regex(Rest, {atom, 1}, Groups, [[<<"(?:">>, C, $)] | Acc]);
+translate_regex(<<$|, Rest/binary>>, _Prev, Groups, Acc) ->
+    translate_regex(Rest, none, Groups, [$| | Acc]);
+translate_regex(<<${, Rest/binary>> = Bin, Prev, [{Top, Multiline} | Outer] = Groups, Acc) ->
+    case regex_repeat(Rest) of
+        {ok, Min, Max, After} ->
+            Text = binary:part(Bin, 0, byte_size(Bin) - byte_size(After)),
+            %% RE2 refuses counts over 1000, nested ones included.
+            Count =
+                case Max of
+                    infinity -> Min;
+                    _ -> Max
+                end,
+            Inner =
+                case Prev of
+                    {atom, N} -> N;
+                    _ -> 1
+                end,
+            Product = max(Count, 1) * Inner,
+            case Min > 1000 orelse Count > 1000 orelse Min > Count orelse Product > 1000 of
+                true ->
+                    {error, ["invalid repetition size: ", Text]};
+                false ->
+                    Groups1 = [{max(Top, Product), Multiline} | Outer],
+                    translate_regex(After, quantifier, Groups1, [Text | Acc])
+            end;
+        error ->
+            translate_regex(Rest, {atom, 1}, Groups, [<<"\\{">> | Acc])
+    end;
+translate_regex(<<$+, _/binary>>, quantifier, _Groups, _Acc) ->
+    unsupported(<<"possessive quantifier">>);
+translate_regex(<<C, Rest/binary>>, _Prev, Groups, Acc) when C =:= $*; C =:= $+; C =:= $? ->
+    translate_regex(Rest, quantifier, Groups, [C | Acc]);
+translate_regex(<<C, Rest/binary>>, _Prev, Groups, Acc) ->
+    translate_regex(Rest, {atom, 1}, Groups, [C | Acc]).
+
+-spec unsupported(unicode:chardata()) -> {error, unicode:chardata()}.
+unsupported(Construct) ->
+    {error, ["unsupported construct ", Construct]}.
+
+%% A group or flags after `(?', as RE2 has them: `(?:', the named groups
+%% `(?P<name>' and `(?<name>', and the flags i, m, s and U, set and cleared
+%% after a `-', for the rest of the group, `(?flags)', or in a group of
+%% their own, `(?flags:'.
+regex_group(<<"P<", Rest/binary>>) ->
+    regex_group_name(<<"P<">>, Rest);
+regex_group(<<$<, C, _/binary>> = Bin) when C =/= $=, C =/= $! ->
+    regex_group_name(<<"<">>, binary:part(Bin, 1, byte_size(Bin) - 1));
+regex_group(Bin) ->
+    regex_flags(Bin, Bin, set).
+
+regex_group_name(Prefix, Rest) ->
+    case binary:split(Rest, <<">">>) of
+        [Name, After] -> {named, [Prefix, Name, $>], After};
+        [_] -> unsupported([<<"(?">>, Prefix])
+    end.
+
+%% Whether flags `(?flags)' or `(?flags:' leave multi-line mode on.
+regex_multiline(Flags, Multiline) ->
+    {Set, Clear} =
+        case binary:split(Flags, <<"-">>) of
+            [S, C] -> {S, C};
+            [S] -> {S, <<>>}
+        end,
+    Has = fun(Part) -> binary:match(Part, <<"m">>) =/= nomatch end,
+    (Multiline orelse Has(Set)) andalso not Has(Clear).
+
+%% `State' is `set', `clear' after a `-' and a flag, or `clear_start' just
+%% after the `-', which RE2 wants a flag after.
+regex_flags(Bin, <<C, Rest/binary>>, State) when C =:= $i; C =:= $m; C =:= $s; C =:= $U ->
+    regex_flags(
+        Bin,
+        Rest,
+        case State of
+            clear_start -> clear;
+            _ -> State
+        end
+    );
+regex_flags(Bin, <<$-, Rest/binary>>, set) ->
+    regex_flags(Bin, Rest, clear_start);
+regex_flags(Bin, <<C, Rest/binary>>, State) when
+    (C =:= $) orelse C =:= $:), State =/= clear_start
 ->
-    binary:part(Bin, 0, 3);
-scan_regex(<<"(?<", C, _/binary>> = Bin, _Prev) when C =:= $=; C =:= $! ->
-    binary:part(Bin, 0, 4);
-scan_regex(<<"(?P", C, _/binary>> = Bin, _Prev) when C =:= $>; C =:= $= ->
-    binary:part(Bin, 0, 4);
-scan_regex(<<"(*", _/binary>>, _Prev) ->
-    <<"(*">>;
-scan_regex(<<$+, _/binary>>, quantifier) ->
-    <<"possessive quantifier">>;
-scan_regex(<<C, Rest/binary>>, _Prev) when C =:= $*; C =:= $+; C =:= $?; C =:= $} ->
-    scan_regex(Rest, quantifier);
-scan_regex(<<_, Rest/binary>>, _Prev) ->
-    scan_regex(Rest, none).
-
-%% The rest of a pattern after a character class, whose first character,
-%% even after a `^', may be a literal `]'.
-skip_class(<<$^, $], Rest/binary>>) -> class_body(Rest);
-skip_class(<<$^, Rest/binary>>) -> class_body(Rest);
-skip_class(<<$], Rest/binary>>) -> class_body(Rest);
-skip_class(Rest) -> class_body(Rest).
-
-class_body(<<>>) ->
-    {ok, <<>>};
-class_body(<<$], Rest/binary>>) ->
-    {ok, Rest};
-class_body(<<$\\, C, Rest/binary>>) ->
-    case lists:member(C, "hHvVNCX") of
-        true -> {unsupported, <<$\\, C>>};
-        false -> class_body(Rest)
+    Out = binary:part(Bin, 0, byte_size(Bin) - byte_size(Rest)),
+    case C of
+        $) -> {flags, Out, Rest};
+        $: -> {group, Out, Rest}
     end;
-class_body(<<"[:", Rest/binary>>) ->
-    %% A POSIX class, such as [:alpha:].
-    case binary:split(Rest, <<":]">>) of
-        [_, After] -> class_body(After);
-        [_] -> {ok, <<>>}
+regex_flags(Bin, Rest, _State) ->
+    Read = binary:part(Bin, 0, byte_size(Bin) - byte_size(Rest)),
+    Next =
+        case Rest of
+            <<C/utf8, _/binary>> -> <<C/utf8>>;
+            <<C, _/binary>> -> <<C>>;
+            <<>> -> <<>>
+        end,
+    unsupported([<<"(?">>, Read, Next]).
+
+%% A repetition's bounds after its `{', as RE2 reads them: at most nine
+%% digits each, without leading zeros.
+regex_repeat(Bin) ->
+    maybe
+        {ok, Min, Rest} ?= regex_count(Bin),
+        {ok, Max, <<$}, After/binary>>} ?=
+            case Rest of
+                <<$,, $}, _/binary>> -> {ok, infinity, binary:part(Rest, 1, byte_size(Rest) - 1)};
+                <<$,, R/binary>> -> regex_count(R);
+                _ -> {ok, Min, Rest}
+            end,
+        {ok, Min, Max, After}
+    else
+        _ -> error
+    end.
+
+regex_count(<<$0, D, _/binary>>) when D >= $0, D =< $9 ->
+    error;
+regex_count(Bin) ->
+    Digits = digits(Bin),
+    case byte_size(Digits) of
+        N when N >= 1, N =< 9 ->
+            {ok, binary_to_integer(Digits), binary:part(Bin, N, byte_size(Bin) - N)};
+        _ ->
+            error
+    end.
+
+digits(<<D, Rest/binary>>) when D >= $0, D =< $9 -> <<D, (digits(Rest))/binary>>;
+digits(_) -> <<>>.
+
+%% An escape after its `\', outside a class or in one, as RE2 has them: in
+%% a class, \b (a backspace to PCRE), \A, \z and \Q are not.
+regex_escape(<<C, Rest/binary>>, _Where) when C =:= $a; C =:= $f; C =:= $t; C =:= $n; C =:= $r ->
+    {ok, [$\\, C], Rest};
+regex_escape(<<$v, Rest/binary>>, _Where) ->
+    {ok, <<"\\x{B}">>, Rest};
+regex_escape(<<$s, Rest/binary>>, outside) ->
+    {ok, <<"[\\t\\n\\f\\r ]">>, Rest};
+regex_escape(<<$s, Rest/binary>>, class) ->
+    {ok, <<"\\t\\n\\f\\r ">>, Rest};
+regex_escape(<<$S, Rest/binary>>, outside) ->
+    {ok, <<"[^\\t\\n\\f\\r ]">>, Rest};
+regex_escape(<<$S, Rest/binary>>, class) ->
+    %% Everything but RE2's whitespace, as ranges, which a class can hold.
+    {ok, <<"\\x{0}-\\x{8}\\x{B}\\x{E}-\\x{1F}\\x{21}-\\x{10FFFF}">>, Rest};
+regex_escape(<<C, Rest/binary>>, _Where) when C =:= $d; C =:= $D; C =:= $w; C =:= $W ->
+    {ok, [$\\, C], Rest};
+regex_escape(<<C, Rest/binary>>, outside) when C =:= $b; C =:= $B; C =:= $A; C =:= $z ->
+    {ok, [<<"(?:\\">>, C, $)], Rest};
+regex_escape(<<$0, Rest/binary>>, _Where) ->
+    %% \0 and up to two more octal digits.
+    regex_octal(Rest, 0, 2);
+regex_escape(<<C, D, _/binary>> = Bin, _Where) when C >= $1, C =< $7, D >= $0, D =< $7 ->
+    %% Up to three octal digits; a lone digit would be a backreference.
+    regex_octal(Bin, 0, 3);
+regex_escape(<<$x, H1, H2, Rest/binary>>, _Where) when ?IS_HEX(H1), ?IS_HEX(H2) ->
+    {ok, [<<"\\x">>, H1, H2], Rest};
+regex_escape(<<"x{", Rest/binary>>, _Where) ->
+    case binary:split(Rest, <<"}">>) of
+        [Hex, After] when Hex =/= <<>> ->
+            case lists:all(fun(H) -> ?IS_HEX(H) end, binary_to_list(Hex)) of
+                true -> {ok, [<<"\\x{">>, Hex, $}], After};
+                false -> unsupported(<<"\\x">>)
+            end;
+        _ ->
+            unsupported(<<"\\x">>)
     end;
-class_body(<<_, Rest/binary>>) ->
-    class_body(Rest).
+regex_escape(<<C, Rest/binary>>, _Where) when C =:= $p; C =:= $P ->
+    regex_property(C, Rest);
+regex_escape(<<C, Rest/binary>>, _Where) when
+    C < 16#80,
+    not (C >= $a andalso C =< $z),
+    not (C >= $A andalso C =< $Z),
+    not (C >= $0 andalso C =< $9)
+->
+    %% Punctuation, which stands for itself.
+    {ok, [$\\, C], Rest};
+regex_escape(<<>>, _Where) ->
+    %% A trailing \, which re refuses as RE2 does.
+    {ok, <<"\\">>, <<>>};
+regex_escape(<<C/utf8, _/binary>>, _Where) ->
+    unsupported([$\\, C]);
+regex_escape(<<C, _/binary>>, _Where) ->
+    unsupported([$\\, C]).
+
+regex_octal(<<D, Rest/binary>>, N, Digits) when Digits > 0, D >= $0, D =< $7 ->
+    regex_octal(Rest, N * 8 + D - $0, Digits - 1);
+regex_octal(Rest, N, _Digits) ->
+    {ok, [<<"\\x{">>, integer_to_binary(N, 16), $}], Rest}.
+
+%% A Unicode class after `\p' or `\P', but not PCRE's own: its special
+%% classes (Xan, Xps, Xsp, Xuc, Xwd, L&) and its classes of properties with
+%% values (sc:Greek, scx:Greek, Bidi_Class:L).
+regex_property(C, <<${, Rest/binary>>) ->
+    case binary:split(Rest, <<"}">>) of
+        [Name, After] ->
+            Loose = string:lowercase(
+                binary:replace(Name, [<<"^">>, <<" ">>, <<"_">>, <<"-">>], <<>>, [global])
+            ),
+            case
+                lists:member(Loose, [
+                    <<"xan">>, <<"xps">>, <<"xsp">>, <<"xuc">>, <<"xwd">>, <<"l&">>
+                ]) orelse
+                    binary:match(Name, <<":">>) =/= nomatch
+            of
+                true -> unsupported([$\\, C, ${, Name, $}]);
+                false -> {ok, [$\\, C, ${, Name, $}], After}
+            end;
+        [_] ->
+            {ok, [$\\, C, ${], Rest}
+    end;
+regex_property(C, <<Name/utf8, Rest/binary>>) ->
+    {ok, [$\\, C, <<Name/utf8>>], Rest};
+regex_property(C, Rest) ->
+    {ok, [$\\, C], Rest}.
+
+%% A character class after its `[': its contents and the rest of the
+%% pattern. Its first character, even after a `^', may be a literal `]'.
+regex_class(<<$^, $], Rest/binary>>) ->
+    regex_class_range(Rest, [<<"^]">>]);
+regex_class(<<$^, C, Rest/binary>>) when ?IS_POSIX_START(C) ->
+    regex_class_range(Rest, [[$^, $\\, C]]);
+regex_class(<<$^, Rest/binary>>) ->
+    regex_class_body(Rest, false, [$^]);
+regex_class(<<$], Rest/binary>>) ->
+    regex_class_range(Rest, [$]]);
+regex_class(<<C, Rest/binary>>) when ?IS_POSIX_START(C) -> regex_class_range(Rest, [[$\\, C]]);
+regex_class(Rest) ->
+    regex_class_body(Rest, false, []).
+
+%% `Set' is whether the last item was a set, such as \d or [:alpha:], which
+%% a `-' after it does not make a range of to RE2.
+regex_class_body(<<>>, _Set, Acc) ->
+    {ok, lists:reverse(Acc), <<>>};
+regex_class_body(<<$], Rest/binary>>, _Set, Acc) ->
+    {ok, lists:reverse([$] | Acc]), Rest};
+regex_class_body(<<$-, C, Rest/binary>>, true, Acc) when C =/= $] ->
+    regex_class_body(<<C, Rest/binary>>, false, [<<"\\-">> | Acc]);
+regex_class_body(<<$\\, Rest/binary>>, _Set, Acc) ->
+    case regex_escape(Rest, class) of
+        {ok, Out, After} ->
+            Set =
+                case Rest of
+                    <<C, _/binary>> -> lists:member(C, "dDwWsSpP");
+                    <<>> -> false
+                end,
+            case Set of
+                true -> regex_class_body(After, true, [Out | Acc]);
+                false -> regex_class_range(After, [Out | Acc])
+            end;
+        {error, _} = Error ->
+            Error
+    end;
+regex_class_body(<<"[:", Rest/binary>> = Bin, _Set, Acc) ->
+    case re:run(Rest, <<"^\\^?([a-z]+):]">>, [{capture, [0, 1], binary}]) of
+        {match, [Whole, Name]} ->
+            Names = [
+                <<"alnum">>,
+                <<"alpha">>,
+                <<"ascii">>,
+                <<"blank">>,
+                <<"cntrl">>,
+                <<"digit">>,
+                <<"graph">>,
+                <<"lower">>,
+                <<"print">>,
+                <<"punct">>,
+                <<"space">>,
+                <<"upper">>,
+                <<"word">>,
+                <<"xdigit">>
+            ],
+            case lists:member(Name, Names) of
+                true ->
+                    After = binary:part(Rest, byte_size(Whole), byte_size(Rest) - byte_size(Whole)),
+                    regex_class_body(After, true, [[<<"[:">>, Whole] | Acc]);
+                false ->
+                    unsupported(binary:part(Bin, 0, 2 + byte_size(Whole)))
+            end;
+        nomatch ->
+            case re:run(Rest, <<"^[^]]*:]">>, [{capture, none}]) of
+                %% Any other [:...:], such as PCRE's [:<:].
+                match ->
+                    [Construct | _] = binary:split(Bin, <<":]">>),
+                    unsupported([Construct, <<":]">>]);
+                nomatch ->
+                    regex_class_body(Rest, false, [<<"\\[">> | Acc])
+            end
+    end;
+regex_class_body(<<$[, C, Rest/binary>>, _Set, Acc) when C =:= $.; C =:= $= ->
+    %% A literal [, which PCRE would read as a collating element.
+    regex_class_body(<<C, Rest/binary>>, false, [<<"\\[">> | Acc]);
+regex_class_body(<<C/utf8, Rest/binary>>, _Set, Acc) ->
+    regex_class_range(Rest, [<<C/utf8>> | Acc]);
+regex_class_body(<<C, Rest/binary>>, _Set, Acc) ->
+    regex_class_range(Rest, [C | Acc]).
+
+%% The rest of a class after a character, which a `-' and a character make
+%% the first of a range. The last is one character, even a `[', which PCRE
+%% would read as the start of a POSIX class.
+regex_class_range(<<$-, Next, _/binary>> = Bin, Acc) when Next =/= $] ->
+    case Bin of
+        <<$-, $\\, Rest/binary>> ->
+            case regex_escape(Rest, class) of
+                {ok, Out, After} -> regex_class_body(After, false, [Out, $- | Acc]);
+                {error, _} = Error -> Error
+            end;
+        <<$-, $[, Rest/binary>> ->
+            regex_class_body(Rest, false, [<<"\\[">>, $- | Acc]);
+        <<$-, Last/utf8, Rest/binary>> ->
+            regex_class_body(Rest, false, [<<Last/utf8>>, $- | Acc]);
+        <<$-, Last, Rest/binary>> ->
+            regex_class_body(Rest, false, [Last, $- | Acc])
+    end;
+regex_class_range(Rest, Acc) ->
+    regex_class_body(Rest, false, Acc).
 
 match(S, {regex, re, Compiled}) ->
     case re:run(S, Compiled, [{capture, none}, {match_limit, ?MATCH_LIMIT}, report_errors]) of

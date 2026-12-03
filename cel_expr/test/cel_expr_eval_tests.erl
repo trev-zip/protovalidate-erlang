@@ -98,7 +98,170 @@ regex_test_() ->
         | backend_regex_tests(regex_backend())
     ].
 
-%% Where re and RE2 differ: re refuses what it would run with another
+%% RE2's meaning, which both backends must give: whether each pattern
+%% matches its subject, or `error' for a pattern RE2 refuses. These are
+%% where re would read RE2's syntax otherwise, so its backend rewrites or
+%% refuses them, and they are checked against RE2 itself on the re2 backend.
+regex_meaning_test_() ->
+    Thousand = binary:copy(<<"a">>, 1000),
+    Cases = [
+        %% A { that does not begin a repetition as RE2 reads one is literal.
+        {<<"^a{,2}$">>, <<"a">>, false},
+        {<<"^a{,2}$">>, <<"a{,2}">>, true},
+        {<<"^a{ 2}$">>, <<"aa">>, false},
+        {<<"^a{ 2}$">>, <<"a{ 2}">>, true},
+        {<<"^a{2 }$">>, <<"aa">>, false},
+        {<<"^a{2, 3}$">>, <<"aa">>, false},
+        {<<"^a{01}$">>, <<"a">>, false},
+        {<<"^a{01}$">>, <<"a{01}">>, true},
+        {<<"^a{1234567890}$">>, <<"a{1234567890}">>, true},
+        {<<"^a{,}$">>, <<"a{,}">>, true},
+        {<<"^a{2$">>, <<"a{2">>, true},
+        {<<"^{}$">>, <<"{}">>, true},
+        {<<"^a{2}$">>, <<"aa">>, true},
+        {<<"^a{2,}$">>, <<"aaa">>, true},
+        {<<"^a{1,2}$">>, <<"aaa">>, false},
+        {<<"^a{0}b$">>, <<"b">>, true},
+        {<<"^a{2}?$">>, <<"aa">>, true},
+        %% Repetitions over 1000, nested ones multiplied.
+        {<<"^a{1000}$">>, Thousand, true},
+        {<<"^(a{10}){100}$">>, Thousand, true},
+        {<<"^(?:(a{10}){10}){10}$">>, Thousand, true},
+        {<<"a{1001}">>, <<"a">>, error},
+        {<<"a{1001,}">>, <<"a">>, error},
+        {<<"a{0,1001}">>, <<"a">>, error},
+        {<<"a{2,1}">>, <<"a">>, error},
+        {<<"(a{100}){100}">>, <<"a">>, error},
+        {<<"((a{10}){10}){11}">>, <<"a">>, error},
+        {<<"(?:a{2}b){501}">>, <<"a">>, error},
+        %% RE2's whitespace has no vertical tab.
+        {<<"^\\s$">>, <<"\v">>, false},
+        {<<"^\\s$">>, <<" ">>, true},
+        {<<"^\\s$">>, <<"\f">>, true},
+        {<<"^[\\s]$">>, <<"\v">>, false},
+        {<<"^[^\\s]$">>, <<"\v">>, true},
+        {<<"^\\S$">>, <<"\v">>, true},
+        {<<"^\\S$">>, <<"\t">>, false},
+        {<<"^[\\S]$">>, <<"\v">>, true},
+        {<<"^[\\S]$">>, <<"\x{10FFFF}"/utf8>>, true},
+        {<<"^[\\S]$">>, <<" ">>, false},
+        {<<"^[^\\S]$">>, <<"\r">>, true},
+        {<<"^[a\\S]$">>, <<"\n">>, false},
+        {<<"^[[:space:]]$">>, <<"\v">>, true},
+        %% \v is a vertical tab, not PCRE's vertical whitespace.
+        {<<"^\\v$">>, <<"\v">>, true},
+        {<<"^\\v$">>, <<"\n">>, false},
+        {<<"^[\\v]$">>, <<"\v">>, true},
+        %% Octal escapes, which PCRE might read as backreferences.
+        {<<"^\\101$">>, <<"A">>, true},
+        {<<"^[\\101]$">>, <<"A">>, true},
+        {<<"^\\12$">>, <<"\n">>, true},
+        {<<"^(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\\10$">>, <<"abcdefghij\b">>, true},
+        {<<"^\\0$">>, <<0>>, true},
+        {<<"^\\08$">>, <<0, "8">>, true},
+        {<<"^\\1234$">>, <<"S4">>, true},
+        {<<"^\\777$">>, <<"\x{1FF}"/utf8>>, true},
+        {<<"\\1">>, <<"a">>, error},
+        {<<"(a)\\1">>, <<"aa">>, error},
+        {<<"\\8">>, <<"8">>, error},
+        {<<"[\\1]">>, <<1>>, error},
+        %% A - after a set in a class is literal.
+        {<<"^[\\d-z]$">>, <<"-">>, true},
+        {<<"^[\\d-z]$">>, <<"y">>, false},
+        {<<"^[\\pL-1]$">>, <<"-">>, true},
+        {<<"^[\\s-z]$">>, <<"-">>, true},
+        {<<"^[\\d-\\w]$">>, <<"-">>, true},
+        {<<"^[[:alpha:]-1]$">>, <<"-">>, true},
+        {<<"^[\\d-]$">>, <<"-">>, true},
+        %% A class that begins with what PCRE would read as a POSIX class,
+        %% and ranges that end in a [.
+        {<<"^[:alpha:]+$">>, <<"alph:">>, true},
+        {<<"^[.a.]$">>, <<".">>, true},
+        {<<"^[[.a.]]$">>, <<"a]">>, true},
+        {<<"^[=-[:space:]]$">>, <<"A]">>, true},
+        {<<"^[=-[:space:]]$">>, <<":]">>, true},
+        {<<"^[]-a]$">>, <<"^">>, true},
+        %% In multi-line mode, ^ matches after a newline that ends the
+        %% subject too, for the rest of the group.
+        {<<"a\n(?m)^">>, <<"a\n">>, true},
+        {<<"\n(?m:^)$">>, <<"\n">>, true},
+        {<<"(?m:a)\n^">>, <<"a\n">>, false},
+        {<<"(?m)(?-m)\n^">>, <<"\n">>, false},
+        {<<"(?m)(?i-m:\n^)">>, <<"\n">>, false},
+        %% Assertions repeat.
+        {<<"^\\b*a$">>, <<"a">>, true},
+        {<<"^*a\\z{1,2}$">>, <<"a">>, true},
+        %% Escapes, groups and classes that are PCRE's, not RE2's.
+        {<<"\\e">>, <<"\e">>, error},
+        {<<"\\cA">>, <<1>>, error},
+        {<<"\\o{101}">>, <<"A">>, error},
+        {<<"\\x4">>, <<4>>, error},
+        {<<"\\x">>, <<"x">>, error},
+        {<<"\\h">>, <<" ">>, error},
+        {<<"\\R">>, <<"\n">>, error},
+        {<<"\\Z">>, <<"">>, error},
+        {<<"\\G">>, <<"">>, error},
+        {<<"\\K">>, <<"">>, error},
+        {<<"\\E">>, <<"">>, error},
+        {<<"\\k<n>">>, <<"">>, error},
+        {<<"\\", "\x{e9}"/utf8>>, <<"\x{e9}"/utf8>>, error},
+        {<<"(?x) a">>, <<"a">>, error},
+        {<<"a(?#c)b">>, <<"ab">>, error},
+        {<<"(?J)a">>, <<"a">>, error},
+        {<<"(?n)a">>, <<"a">>, error},
+        {<<"(?i-)a">>, <<"a">>, error},
+        {<<"(?-)a">>, <<"a">>, error},
+        {<<"(?^)a">>, <<"a">>, error},
+        {<<"(?'n'a)">>, <<"a">>, error},
+        {<<"(?=a)">>, <<"a">>, error},
+        {<<"(?<=a)b">>, <<"ab">>, error},
+        {<<"(?>a)">>, <<"a">>, error},
+        {<<"(?|a)">>, <<"a">>, error},
+        {<<"(?P=n)">>, <<"a">>, error},
+        {<<"(*UTF)a">>, <<"a">>, error},
+        {<<"a++">>, <<"a">>, error},
+        {<<"[\\b]">>, <<"\b">>, error},
+        {<<"[\\e]">>, <<"\e">>, error},
+        {<<"[\\Q]\\E]">>, <<"]">>, error},
+        {<<"[[:<:]]">>, <<"a">>, error},
+        {<<"[[:foo:]]">>, <<"a">>, error},
+        {<<"\\p{Xwd}">>, <<"a">>, error},
+        {<<"\\p{L&}">>, <<"a">>, error},
+        {<<"\\p{sc:Greek}">>, <<"a">>, error},
+        %% RE2's own, which re reads as RE2 does.
+        {<<"^\\x41\\x{42}$">>, <<"AB">>, true},
+        {<<"^\\a\\f\\t\\n\\r$">>, <<7, 12, 9, 10, 13>>, true},
+        {<<"^\\Q(?=a{,2}\\E$">>, <<"(?=a{,2}">>, true},
+        {<<"^\\Qa\\\\E$">>, <<"a\\">>, true},
+        {<<"^\\Qa*">>, <<"a*">>, true},
+        {<<"^\\pL\\p{Greek}\\PN\\p{^N}$">>, <<"a", "\x{3b1}"/utf8, "bc">>, true},
+        {<<"^(?P<a>x)(?<b>y)(?:z)(?i)W(?-i:w)(?s:.)(?U)a+$">>, <<"xyzww\naa">>, true},
+        {<<"^(?)a$">>, <<"a">>, true},
+        {<<"^(?i-s:A.)$">>, <<"a\n">>, false},
+        {<<"^[[:^alpha:][:digit:]]+$">>, <<"1-">>, true},
+        {<<"^[]a]+$">>, <<"]a">>, true},
+        {<<"^[^]a]$">>, <<"b">>, true},
+        {<<"^[a-]$">>, <<"-">>, true},
+        {<<"^[[a]$">>, <<"[">>, true},
+        {<<"^[\\-\\]\\\\]+$">>, <<"-]\\">>, true},
+        {<<"^\\_\\ \\-\\}$">>, <<"_ -}">>, true},
+        {<<"^a}$">>, <<"a}">>, true}
+    ],
+    [
+        {
+            iolist_to_binary(io_lib:format("~ts on ~w", [Pattern, Subject])),
+            ?_assertMatch(
+                Expected,
+                case eval(<<"s.matches(p)">>, #{<<"s">> => Subject, <<"p">> => Pattern}) of
+                    {ok, Matches} -> Matches;
+                    {error, <<"invalid regular expression", _/binary>>} -> error
+                end
+            )
+        }
+     || {Pattern, Subject, Expected} <- Cases
+    ].
+
+%% Where the backends differ: re refuses what it cannot run with RE2's
 %% meaning, and gives up on patterns that backtrack too far, which RE2 runs
 %% in linear time.
 backend_regex_tests(re) ->
@@ -108,8 +271,18 @@ backend_regex_tests(re) ->
             eval(<<"'a'.matches('(?=a)')">>, #{})
         ),
         ?_assertEqual(
-            {error, <<"invalid regular expression '\\v': unsupported construct \\v">>},
-            eval(<<"'\\v'.matches('\\\\v')">>, #{})
+            {error, <<"invalid regular expression '\\e': unsupported construct \\e">>},
+            eval(<<"'a'.matches('\\\\e')">>, #{})
+        ),
+        ?_assertEqual(
+            {error,
+                <<"invalid regular expression '(a{100}){100}': invalid repetition size: {100}">>},
+            eval(<<"'a'.matches('(a{100}){100}')">>, #{})
+        ),
+        %% Any byte, which re cannot match in a UTF-8 subject.
+        ?_assertEqual(
+            {error, <<"invalid regular expression '\\C': unsupported construct \\C">>},
+            eval(<<"'a'.matches('\\\\C')">>, #{})
         ),
         ?_assertEqual(
             {error, <<"regular expression match limit exceeded">>},
@@ -127,26 +300,7 @@ backend_regex_tests(re2) ->
             {error, <<"invalid regular expression '(?=a)': invalid perl operator: (?=">>},
             eval(<<"'a'.matches('(?=a)')">>, #{})
         ),
-        %% re refuses these, whose meaning is RE2's: \v is a vertical tab,
-        %% \141 an octal escape and \C any byte.
-        ?_assertEqual({ok, true}, eval(<<"'\\v'.matches('^\\\\v$')">>, #{})),
-        ?_assertEqual({ok, false}, eval(<<"'\\n'.matches('^\\\\v$')">>, #{})),
-        ?_assertEqual({ok, true}, eval(<<"'a'.matches('^\\\\141$')">>, #{})),
         ?_assertEqual({ok, true}, eval(<<"'a'.matches('^\\\\C$')">>, #{})),
-        %% re runs these with another meaning, which RE2's is not: \s is not a
-        %% vertical tab, and {,2} is literal.
-        ?_assertEqual({ok, false}, eval(<<"'\\v'.matches('^\\\\s$')">>, #{})),
-        ?_assertEqual({ok, true}, eval(<<"'a{,2}'.matches('^a{,2}$')">>, #{})),
-        ?_assertEqual({ok, false}, eval(<<"'a'.matches('^a{,2}$')">>, #{})),
-        %% re accepts these, which RE2 does not have.
-        ?_assertMatch(
-            {error, <<"invalid regular expression '\\e': invalid escape sequence: \\e">>},
-            eval(<<"'a'.matches('\\\\e')">>, #{})
-        ),
-        ?_assertMatch(
-            {error, <<"invalid regular expression 'a{1001}': ", _/binary>>},
-            eval(<<"'a'.matches('a{1001}')">>, #{})
-        ),
         %% No limit on backtracking: RE2 does not backtrack.
         ?_assertEqual(
             {ok, false},

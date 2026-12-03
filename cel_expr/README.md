@@ -81,7 +81,7 @@ Messages are read from their encoding with the descriptors of an encoded `FileDe
 
 ## Regular expressions
 
-`matches()` takes RE2's syntax. By default it runs on OTP's `re`, which refuses patterns it would run with another meaning, such as lookarounds, backreferences and possessive quantifiers, and fails matches that backtrack too far. For RE2's exact meaning, in time linear in the subject, depend on the [re2](https://hex.pm/packages/re2) package too, a NIF on RE2 (its build fetches RE2 with git and compiles it, so it needs both and a C++ compiler), and choose it in the environment:
+`matches()` takes RE2's syntax. By default it runs on OTP's `re`, with patterns rewritten where PCRE would read them otherwise, such as `\s` (which has no vertical tab to RE2) and `{,2}` (which is literal), and refused where `re` cannot run them with RE2's meaning, such as lookarounds, backreferences and possessive quantifiers. It fails matches that backtrack too far. For RE2's exact meaning, in time linear in the subject, depend on the [re2](https://hex.pm/packages/re2) package too, a NIF on RE2 (its build fetches RE2 with git and compiles it, so it needs both and a C++ compiler), and choose it in the environment:
 
 | language | dependency                 | environment               |
 | -------- | -------------------------- | ------------------------- |
