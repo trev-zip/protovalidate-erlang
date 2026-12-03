@@ -9,24 +9,31 @@
 let
   inherit (beamMinimal29Packages) buildRebar3;
 in
-(buildRebar3 {
+(buildRebar3 (finalAttrs: {
   name = "protovalidate";
   version = "0.1.0";
 
+  # Rooted at the repository, with cel_expr's gleam.toml: when flake-release publishes protovalidate
+  # without cel_expr, it reads the version of the path dependency on cel_expr from there and requires
+  # it from Hex.
   src = lib.fileset.toSource {
-    root = ./.;
-    fileset = lib.fileset.difference ./. (
-      lib.fileset.unions [
-        ./checks.nix
-        ./default.nix
-        ./gleam.nix
-        (lib.fileset.maybeMissing ./_build)
-        (lib.fileset.maybeMissing ./build)
-        # links for local builds; the build copies what they link
-        ./_checkouts
-      ]
-    );
+    root = ../.;
+    fileset = lib.fileset.unions [
+      (lib.fileset.difference ./. (
+        lib.fileset.unions [
+          ./checks.nix
+          ./default.nix
+          ./gleam.nix
+          (lib.fileset.maybeMissing ./_build)
+          (lib.fileset.maybeMissing ./build)
+          # links for local builds; the build copies what they link
+          ./_checkouts
+        ]
+      ))
+      ../cel_expr/gleam.toml
+    ];
   };
+  sourceRoot = "${finalAttrs.src.name}/protovalidate";
 
   beamDeps = [ cel_expr ];
 
@@ -49,8 +56,10 @@ in
     license = lib.licenses.mit;
     homepage = "https://trev.zip/llc/protovalidate-erlang/src/branch/main/protovalidate";
     downloadPage = "https://trev.zip/llc/protovalidate-erlang/releases";
+    # flake-release releases it to protovalidate/vX.Y.Z only, never to the root's tag (bumper.toml).
+    releaseNamespace = baseNameOf ./.;
   };
-}).overrideAttrs
+})).overrideAttrs
   # buildRebar3 sets passthru itself. gleam is the same package built and tested by Gleam, as gleam
   # publish builds it for Hex.
   (

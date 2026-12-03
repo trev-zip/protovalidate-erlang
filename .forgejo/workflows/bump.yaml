@@ -15,7 +15,7 @@ on:
           - "false"
 
 concurrency:
-  group: release
+  group: bump
   cancel-in-progress: false
 
 # yaml-language-server-disable is not allowed
@@ -37,6 +37,8 @@ jobs:
 
       - name: Bump
         run: bumper
+        # cel_expr and protovalidate version independently (bumper.toml): forcing releases both with
+        # a patch, and the root with them.
         env:
           GITHUB_TOKEN: ${{ secrets.DOCTOR_TOKEN }}
           FORCE: ${{ inputs.force }}

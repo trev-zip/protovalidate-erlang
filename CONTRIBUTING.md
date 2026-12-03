@@ -79,4 +79,4 @@ with [bumper](https://trev.zip/llc/bumper):
 bumper
 ```
 
-releases are automatically created for [significant](https://www.conventionalcommits.org/en/v1.0.0/#summary) changes
+releases are automatically created for [significant](https://www.conventionalcommits.org/en/v1.0.0/#summary) changes (`feat`, `fix` and `perf`). `cel_expr` and `protovalidate` keep their own versions and tags (`cel_expr/v0.1.0`), and the root's tag (`v0.1.0`), made with every release, triggers the release workflow, which publishes them to Forgejo and hex.pm

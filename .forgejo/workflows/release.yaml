@@ -1,20 +1,24 @@
 name: release
 
+# Only the unscoped tag: flake-release releases each package to its own tag on the same commit, so
+# triggering on the package tags too would release everything twice.
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
+# Every bump releases the root (see bumper.toml), so each one has an unscoped tag. A shared group
+# would cancel queued versions.
 concurrency:
-  group: release
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 # yaml-language-server-disable is not allowed
 enable-openid-connect: true
 
 jobs:
-  release:
+  erlang:
     # zizmor: ignore[excessive-permissions]
+    name: cel_expr and protovalidate
     runs-on: ubuntu-26.04
     steps:
       - name: Initialize
@@ -26,8 +30,20 @@ jobs:
           fetch_depth: 0
           shell: release
 
-      - name: Release to Forgejo
+      # Each package sets meta.releaseNamespace, so it is released only when its own tag is on the
+      # tag's commit, never to the root's tag. Both have Gleam modules, so both go out with gleam
+      # publish. protovalidate's path dependency on cel_expr becomes a Hex requirement on the
+      # version this run publishes, with cel_expr going out first, or, when cel_expr didn't
+      # change, on the version it is already released at, which flake-release reads from
+      # cel_expr/gleam.toml in protovalidate's src.
+      - name: Release to Forgejo and hex.pm
         run: flake-release
         env:
           GIT_TOKEN: ${{ secrets.DOCTOR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+          PACKAGE_REGISTRY_TOKEN: ${{ secrets.PACKAGE_TOKEN }}
+          HEXPM_TOKEN: ${{ secrets.HEXPM_TOKEN }}
+          DELETE_OLD_RELEASE_ARTIFACTS: 2
+          PACKAGES: |
+            packages.x86_64-linux.cel_expr
+            packages.x86_64-linux.protovalidate

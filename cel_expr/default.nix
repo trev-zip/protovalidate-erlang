@@ -59,6 +59,8 @@ in
     license = lib.licenses.mit;
     homepage = "https://trev.zip/llc/protovalidate-erlang/src/branch/main/cel_expr";
     downloadPage = "https://trev.zip/llc/protovalidate-erlang/releases";
+    # flake-release releases it to cel_expr/vX.Y.Z only, never to the root's tag (bumper.toml).
+    releaseNamespace = baseNameOf ./.;
   };
 }).overrideAttrs
   # buildRebar3 sets passthru itself. The development shell points the tests at the descriptors.

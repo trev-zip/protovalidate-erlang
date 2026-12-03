@@ -1,0 +1,19 @@
+#:schema https://trev.zip/llc/bumper/raw/branch/main/bumper.schema.json
+
+# Breaking changes (`feat!:`, a `BREAKING CHANGE:` footer) bump the minor version like any other
+# `feat`, so neither package reaches 1.0 on its own; until then a minor release may break.
+breaking-changes = false
+
+# Speed-ups are worth releasing.
+patch-types = ["fix", "perf"]
+
+# bench/go is a Go module, which would release with its own tag. The benchmarks aren't released.
+ignore-directories = ["bench"]
+
+# cel_expr and protovalidate keep their own versions: cel_expr is meant to be used on its own.
+# protovalidate still releases with a patch whenever cel_expr does, as its manifest.toml locks
+# cel_expr's version. The root, which has no packages of its own, releases with a patch whenever
+# either does, so its unscoped tag, which triggers the release workflow, is on every release's
+# commit; flake-release releases each package from it to the package's own tag. Interactive runs
+# would otherwise offer a fixed version while the packages' versions are the same.
+fixed-version = false
