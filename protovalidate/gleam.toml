@@ -3,7 +3,7 @@
 # that Gleam compiles it to, so rebar3 and mix build the package without
 # Gleam.
 name = "protovalidate"
-version = "0.1.0"
+version = "0.2.0"
 description = "protovalidate for Erlang, Elixir and Gleam: protobuf message validation with CEL rules"
 licences = ["MIT"]
 target = "erlang"
