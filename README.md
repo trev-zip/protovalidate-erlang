@@ -3,7 +3,6 @@
 [![check](https://trev.zip/llc/protovalidate-erlang/actions/workflows/check.yaml/badge.svg?branch=main&logo=forgejo&logoColor=%23bac2de&label=check&labelColor=%23313244)](https://trev.zip/llc/protovalidate-erlang/actions?workflow=check.yaml)
 [![vulnerable](https://trev.zip/llc/protovalidate-erlang/actions/workflows/vulnerable.yaml/badge.svg?branch=main&logo=forgejo&logoColor=%23bac2de&label=vulnerable&labelColor=%23313244)](https://trev.zip/llc/protovalidate-erlang/actions?workflow=vulnerable.yaml)
 [![nixpkgs](https://shields.trev.zip/endpoint?url=https%3A%2F%2Fnix-shield.trev.zip%2Fbadge%3Furl%3Dhttps%253A%252F%252Ftrev.zip%252Fllc%252Fprotovalidate-erlang%252Fraw%252Fbranch%252Fmain%252Fflake.lock%26input%3Dnixpkgs&logoColor=%23bac2de&labelColor=%23313244&color=%235277C3)](https://nixos.org/)
-
 [![cel_expr](https://shields.trev.zip/hexpm/v/cel_expr?logo=erlang&logoColor=%23bac2de&label=cel_expr&labelColor=%23313244&color=%23A90533)](https://hex.pm/packages/cel_expr)
 [![protovalidate](https://shields.trev.zip/hexpm/v/protovalidate?logo=erlang&logoColor=%23bac2de&label=protovalidate&labelColor=%23313244&color=%23A90533)](https://hex.pm/packages/protovalidate)
 
