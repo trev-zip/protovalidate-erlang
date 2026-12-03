@@ -2,8 +2,8 @@
 
 [protovalidate](https://protovalidate.com) for Erlang, Elixir and Gleam: checks protobuf messages against the `buf.validate` rules of their descriptors, and reports the rules they break, on [`cel_expr`](https://hex.pm/packages/cel_expr). It is pure Erlang, needs Erlang/OTP 29 or later, and passes protovalidate's conformance suite.
 
-> [!WARNING]
-> early work in progress
+> [!NOTE]
+> pre-1.0: the API may change between minor versions
 
 | build tool | dependency                   |
 | ---------- | ---------------------------- |

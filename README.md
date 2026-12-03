@@ -6,10 +6,10 @@
 [![cel_expr](https://shields.trev.zip/hexpm/v/cel_expr?logo=erlang&logoColor=%23bac2de&label=cel_expr&labelColor=%23313244&color=%23A90533)](https://hex.pm/packages/cel_expr)
 [![protovalidate](https://shields.trev.zip/hexpm/v/protovalidate?logo=erlang&logoColor=%23bac2de&label=protovalidate&labelColor=%23313244&color=%23A90533)](https://hex.pm/packages/protovalidate)
 
-protovalidate and CEL for Erlang, Elixir and Gleam
+protovalidate and CEL for Erlang, Elixir and Gleam. `protovalidate` passes protovalidate's conformance suite; `cel_expr` passes cel-spec's conformance tests, type-checked, for the core language, protobuf messages, optional types and cel-go's extension libraries (bindings, encoders, lists, math, network, protos, sets, strings and two-variable comprehensions)
 
-> [!WARNING]
-> early work in progress. `protovalidate` passes protovalidate's conformance suite; `cel_expr` passes cel-spec's conformance tests, type-checked, for the core language, protobuf messages, optional types and cel-go's extension libraries (bindings, encoders, lists, math, network, protos, sets, strings and two-variable comprehensions)
+> [!NOTE]
+> pre-1.0: the API may change between minor versions
 
 | package                          | description                                                                                                                                        |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |

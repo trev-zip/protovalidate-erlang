@@ -14,7 +14,7 @@
 
 ## Project Snapshot
 
-protovalidate and CEL for Erlang, with Elixir and Gleam on top later. It is a VERY EARLY WIP.
+protovalidate and CEL for Erlang, with Elixir and Gleam on top later. It is pre-1.0: breaking API changes are fine.
 
 - `cel_expr/` is the CEL implementation (Hex `cel_expr`; `cel` is taken by an unrelated Gleam package). It is meant to be used on its own, so it must not depend on protovalidate.
 - `protovalidate/` is protovalidate on `cel_expr`, which it takes from `_checkouts` locally and in its Nix build.
