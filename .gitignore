@@ -24,3 +24,6 @@ rebar3.crashdump
 
 # gleam
 build/
+
+# go
+/bench/go/gen/

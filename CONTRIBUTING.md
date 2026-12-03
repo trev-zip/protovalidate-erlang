@@ -51,6 +51,14 @@ gleam test
 elixir/test.sh
 ```
 
+### benchmark
+
+`bench/` compares `protovalidate` and `cel_expr` with protovalidate-go and cel-go on the same messages and expressions (see [bench/README.md](bench/README.md))
+
+```sh
+nix run .#bench
+```
+
 ### format
 
 ```sh

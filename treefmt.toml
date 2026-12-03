@@ -31,3 +31,8 @@ includes = ["*.gleam"]
 command = "mix"
 options = ["format"]
 includes = ["*.ex", "*.exs"]
+
+[formatter.gofmt]
+command = "gofmt"
+options = ["-w"]
+includes = ["*.go"]

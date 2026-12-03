@@ -70,6 +70,9 @@
               protobuf
               buf
 
+              # benchmarks
+              go
+
               vscode-json-languageserver # json
               yaml-language-server # yaml
               tombi # toml
@@ -125,6 +128,11 @@
           protovalidate = pkgs.callPackage ./protovalidate {
             inherit (self.packages.${system}) cel_expr;
           };
+          # nix run .#bench: the benchmarks, beside protovalidate-go and cel-go's
+          bench = pkgs.callPackage ./bench {
+            inherit (self.packages.${system}) cel_expr protovalidate erlang-re2;
+            protovalidateSrc = protovalidate;
+          };
         };
 
         # nix fmt
@@ -135,6 +143,7 @@
             erlfmt
             gleam
             beamMinimal29Packages.elixir
+            go
             nixfmt
             oxfmt
           ];
@@ -153,6 +162,7 @@
               inherit self;
               protovalidateSrc = protovalidate;
             };
+            bench = callChecks ./bench;
 
             # Elixir calls the packages' Erlang modules directly: a Mix project that does.
             elixir = pkgs.callPackage ./elixir {
