@@ -7,7 +7,6 @@
   "platform": "forgejo",
   "endpoint": "https://trev.zip/api/v1",
   "repositories": ["llc/protovalidate-erlang"],
-  "allowedCommands": ["^nix run \\.#sync-gleam-deps$"],
 
   // repository
   "extends": ["config:recommended"],
@@ -27,12 +26,7 @@
   "lockFileMaintenance": {
     "enabled": true,
     "automerge": true,
-    "schedule": ["* * * * 0"], // sunday
-    "postUpgradeTasks": {
-      "commands": ["nix run .#sync-gleam-deps"],
-      "fileFilters": ["protovalidate/gleam.toml", "protovalidate/manifest.toml"],
-      "executionMode": "branch"
-    }
+    "schedule": ["* * * * 0"] // sunday
   },
   "packageRules": [
     {
@@ -53,24 +47,13 @@
       "addLabels": ["actions"]
     },
 
-    // the gleam manager updates cel_expr's gleam.toml and manifest.toml, which Nix builds the
-    // Gleam package from, so no hash needs updating. It cannot parse protovalidate/gleam.toml,
-    // whose path dependency on cel_expr its schema rejects, so sync-gleam-deps copies cel_expr's
-    // Hex dependencies, which are protovalidate's too, into protovalidate's files. They are the
-    // Gleam bindings' only: rebar.config has none, so there is nothing to sync into it, unlike
-    // TrevRPC
+    // the gleam manager updates each package's gleam.toml and manifest.toml, which Nix builds
+    // the Gleam packages from, so no hash needs updating. It skips protovalidate's path
+    // dependency on cel_expr. Their Hex dependencies are the Gleam bindings' only: rebar.config
+    // has none, so there is nothing to sync into it, unlike TrevRPC
     {
       "matchManagers": ["gleam"],
       "addLabels": ["gleam"]
-    },
-    {
-      "matchManagers": ["gleam"],
-      "matchFileNames": ["cel_expr/gleam.toml"],
-      "postUpgradeTasks": {
-        "commands": ["nix run .#sync-gleam-deps"],
-        "fileFilters": ["protovalidate/gleam.toml", "protovalidate/manifest.toml"],
-        "executionMode": "branch"
-      }
     }
   ]
 }

@@ -20,7 +20,6 @@ in
         ./checks.nix
         ./default.nix
         ./gleam.nix
-        ./gleam_deps.py
         (lib.fileset.maybeMissing ./_build)
         (lib.fileset.maybeMissing ./build)
         # links for local builds; the build copies what they link

@@ -31,8 +31,3 @@ includes = ["*.gleam"]
 command = "mix"
 options = ["format"]
 includes = ["*.ex", "*.exs"]
-
-[formatter.ruff]
-command = "ruff"
-options = ["format"]
-includes = ["*.py"]

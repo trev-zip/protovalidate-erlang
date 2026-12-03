@@ -112,18 +112,6 @@
           };
         };
 
-        # nix run [#...]
-        apps = pkgs.mkApps {
-          # protovalidate's Gleam dependencies, from cel_expr's (see the script). Renovate runs it
-          # after updating cel_expr's.
-          sync-gleam-deps = {
-            packages = [ pkgs.python3 ];
-            script = ''
-              python3 -I protovalidate/gleam_deps.py sync
-            '';
-          };
-        };
-
         # nix build [#...]
         packages = {
           cel_expr = pkgs.callPackage ./cel_expr { celSpec = cel-spec; };
@@ -145,7 +133,6 @@
             beamMinimal29Packages.elixir
             nixfmt
             oxfmt
-            ruff
           ];
         };
 

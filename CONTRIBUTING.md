@@ -39,12 +39,6 @@ cd cel_expr # or protovalidate
 gleam test
 ```
 
-`protovalidate`'s Hex dependencies are `cel_expr`'s: change them in `cel_expr`, with `gleam add` or by hand and `gleam deps update`, then copy them over
-
-```sh
-nix run .#sync-gleam-deps
-```
-
 `elixir/` is a Mix project whose tests call the packages from Elixir
 
 ```sh
