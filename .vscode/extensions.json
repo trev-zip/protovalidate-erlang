@@ -1,5 +1,8 @@
 {
   "recommendations": [
+    "erlang-language-platform.erlang-language-platform",
+    "ExpertLSP.expert",
+    "gleam.gleam",
     "jnoortheen.nix-ide",
     "oxc.oxc-vscode",
     "redhat.vscode-yaml",

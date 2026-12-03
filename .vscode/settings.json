@@ -8,6 +8,9 @@
   "explorer.fileNesting.patterns": {
     ".envrc.project": ".envrc",
     "flake.nix": "flake.lock,treefmt.toml",
+    "rebar.config": "rebar.lock",
+    "gleam.toml": "manifest.toml",
+    "mix.exs": "mix.lock,.formatter.exs",
     "README.md": "*.md,LICENSE"
   },
 
@@ -43,6 +46,24 @@
 
   // redhat.vscode-yaml
   "yaml.format.enable": false,
+
+  // erlang-language-platform.erlang-language-platform
+  "elpClient.serverPath": "elp",
+  "elpClient.erlfmt.path": "erlfmt",
+  "[erlang]": {
+    "editor.defaultFormatter": "erlang-language-platform.erlang-language-platform"
+  },
+
+  // ExpertLSP.expert
+  "expert.server.releasePathOverride": "expert",
+  "[elixir]": {
+    "editor.defaultFormatter": "ExpertLSP.expert"
+  },
+
+  // gleam.gleam
+  "[gleam]": {
+    "editor.defaultFormatter": "gleam.gleam"
+  },
 
   // jnoortheen.nix-ide
   "nix.enableLanguageServer": true,

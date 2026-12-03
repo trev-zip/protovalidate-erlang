@@ -62,6 +62,7 @@
               # gleam and elixir bindings
               gleam
               beamMinimal29Packages.elixir
+              beamMinimal29Packages.expert
 
               # protobuf
               protobuf

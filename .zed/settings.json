@@ -52,6 +52,28 @@
       "language_servers": ["tombi", "oxfmt"],
       "formatter": [{ "language_server": { "name": "oxfmt" } }]
     },
+    "Erlang": {
+      "format_on_save": "on",
+      "language_servers": ["elp"],
+      "formatter": [{ "external": { "command": "erlfmt", "arguments": ["-"] } }]
+    },
+    "Elixir": {
+      "format_on_save": "on",
+      "language_servers": ["expert"],
+      "formatter": [
+        {
+          "external": {
+            "command": "mix",
+            "arguments": ["format", "--stdin-filename", "{buffer_path}", "-"]
+          }
+        }
+      ]
+    },
+    "Gleam": {
+      "format_on_save": "on",
+      "language_servers": ["gleam"],
+      "formatter": [{ "language_server": { "name": "gleam" } }]
+    },
     "Nix": {
       "format_on_save": "on",
       "language_servers": ["nixd"],
