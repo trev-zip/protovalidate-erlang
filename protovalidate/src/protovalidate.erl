@@ -108,9 +108,9 @@ validate(#{type := Type, plans := Plans, provider := Provider}, Encoded) ->
                 pool => cel_expr_pb:pool(Provider),
                 now => {timestamp, os:system_time(nanosecond)}
             },
-            try eval_message(Type, Message, Ctx) of
+            try eval_message(Type, Message, Ctx, []) of
                 [] -> ok;
-                Violations -> {error, {validation, [finish(V) || V <- Violations]}}
+                Violations -> {error, {validation, lists:reverse([finish(V) || V <- Violations])}}
             catch
                 throw:{?MODULE, Error} -> {error, Error}
             end;
@@ -129,43 +129,59 @@ validate(Validator, Type, Encoded) ->
 
 %%% Messages
 
-eval_message(Type, Message, #{plans := Plans} = Ctx) ->
+%% The evaluation adds each violation it finds to the head of a list, `Acc',
+%% so that a valid message builds no lists; nested values' violations,
+%% which their field paths and rule prefixes rewrite, are found in a list
+%% of their own.
+
+eval_message(Type, Message, #{plans := Plans} = Ctx, Acc) ->
     case maps:get(Type, Plans) of
         #{error := Error} when Error =/= undefined ->
             throw({?MODULE, {compilation, Error}});
         #{cel := Cel, oneofs := Oneofs, fields := Fields} ->
-            lists:append([
-                programs(Cel, Message, undefined, [], Ctx),
-                lists:append([oneof(O, Message, Ctx) || O <- Oneofs]),
-                lists:append([field(F, Message, Ctx) || F <- Fields])
-            ])
+            Acc1 = programs(Cel, Message, undefined, [], Ctx, Acc),
+            Acc2 = oneofs(Oneofs, Message, Ctx, Acc1),
+            fields(Fields, Message, Ctx, Acc2)
     end.
 
-oneof({message_oneof, Names, Required}, Message, Ctx) ->
+oneofs([], _Message, _Ctx, Acc) ->
+    Acc;
+oneofs([Oneof | Rest], Message, Ctx, Acc) ->
+    oneofs(Rest, Message, Ctx, oneof(Oneof, Message, Ctx, Acc)).
+
+fields([], _Message, _Ctx, Acc) ->
+    Acc;
+fields([Field | Rest], Message, Ctx, Acc) ->
+    fields(Rest, Message, Ctx, field(Field, Message, Ctx, Acc)).
+
+oneof({message_oneof, Names, Required}, Message, Ctx, Acc) ->
     Set = length([N || N <- Names, has(Message, N, Ctx)]),
-    Fields = lists:join(<<", ">>, Names),
     if
         Set > 1 ->
+            Fields = lists:join(<<", ">>, Names),
             [
                 #{
                     rule_id => <<"message.oneof">>,
                     message => iolist_to_binary([<<"only one of ">>, Fields, <<" can be set">>])
                 }
+                | Acc
             ];
         Required, Set =/= 1 ->
+            Fields = lists:join(<<", ">>, Names),
             [
                 #{
                     rule_id => <<"message.oneof">>,
                     message => iolist_to_binary([<<"one of ">>, Fields, <<" must be set">>])
                 }
+                | Acc
             ];
         true ->
-            []
+            Acc
     end;
-oneof({oneof, Name, Members}, Message, Ctx) ->
+oneof({oneof, Name, Members}, Message, Ctx, Acc) ->
     case lists:any(fun(M) -> has(Message, M, Ctx) end, Members) of
         true ->
-            [];
+            Acc;
         false ->
             [
                 #{
@@ -173,12 +189,13 @@ oneof({oneof, Name, Members}, Message, Ctx) ->
                     rule_id => <<"required">>,
                     message => <<"exactly one field is required in oneof">>
                 }
+                | Acc
             ]
     end.
 
-field(#{error := Error}, _Message, _Ctx) when Error =/= undefined ->
+field(#{error := Error}, _Message, _Ctx, _Acc) when Error =/= undefined ->
     throw({?MODULE, {compilation, Error}});
-field(Plan, Message, Ctx) ->
+field(Plan, Message, Ctx, Acc) ->
     {Has, Value} = read(Plan, Message, Ctx),
     #{required := Required, has_presence := HasPresence, ignore := Ignore} = Plan,
     if
@@ -190,11 +207,12 @@ field(Plan, Message, Ctx) ->
                     rule_id => <<"required">>,
                     message => <<"value is required">>
                 }
+                | Acc
             ];
         not Has, HasPresence orelse Ignore =:= 1 ->
-            [];
+            Acc;
         true ->
-            value(maps:get(value, Plan), Value, Ctx)
+            value(maps:get(value, Plan), Value, Ctx, Acc)
     end.
 
 has({message, Type, Raw}, Name, #{provider := Provider}) ->
@@ -224,24 +242,29 @@ any_value(#{element := #{field_number := N}, has_presence := Singular}, Message)
 
 %%% Values
 
-value(#{ignore_empty := true, zero := Zero} = Plan, Value, #{provider := Provider} = Ctx) ->
+value(#{ignore_empty := true, zero := Zero} = Plan, Value, #{provider := Provider} = Ctx, Acc) ->
     case cel_expr_value:equal(cel_value(Value, Ctx), Zero, Provider) of
-        true -> [];
-        false -> value(Plan#{ignore_empty := false}, Value, Ctx)
+        true -> Acc;
+        false -> value(Plan#{ignore_empty := false}, Value, Ctx, Acc)
     end;
-value(#{rules := Rules, nested := Nested}, Value, Ctx) ->
-    lists:append([eval(E, Value, Ctx) || E <- Rules ++ Nested]).
+value(#{rules := Rules, nested := Nested}, Value, Ctx, Acc) ->
+    evals(Nested, Value, Ctx, evals(Rules, Value, Ctx, Acc)).
 
-eval({programs, Element, Prefix, Programs}, Value, Ctx) ->
-    programs(Programs, cel_value(Value, Ctx), Element, Prefix, Ctx);
-eval({embedded, Element, Type}, {message, Type, _} = Message, Ctx) ->
-    in_field(Element, eval_message(Type, Message, Ctx));
-eval({embedded, _Element, _Type}, _Value, _Ctx) ->
-    [];
-eval({defined_enum, Element, Path, Numbers}, Value, _Ctx) ->
+evals([], _Value, _Ctx, Acc) ->
+    Acc;
+evals([Eval | Rest], Value, Ctx, Acc) ->
+    evals(Rest, Value, Ctx, eval(Eval, Value, Ctx, Acc)).
+
+eval({programs, Element, Prefix, Programs}, Value, Ctx, Acc) ->
+    programs(Programs, cel_value(Value, Ctx), Element, Prefix, Ctx, Acc);
+eval({embedded, Element, Type}, {message, Type, _} = Message, Ctx, Acc) ->
+    nested(eval_message(Type, Message, Ctx, []), Element, [], Acc);
+eval({embedded, _Element, _Type}, _Value, _Ctx, Acc) ->
+    Acc;
+eval({defined_enum, Element, Path, Numbers}, Value, _Ctx, Acc) ->
     case lists:member(Value, Numbers) of
         true ->
-            [];
+            Acc;
         false ->
             [
                 violation(
@@ -250,46 +273,79 @@ eval({defined_enum, Element, Path, Numbers}, Value, _Ctx) ->
                     <<"enum.defined_only">>,
                     <<"value must be one of the defined enum values">>
                 )
+                | Acc
             ]
     end;
-eval({any, Element, Prefix, {InPath, In}, {NotInPath, NotIn}}, {any_raw, Bin}, _Ctx) ->
+eval({any, Element, Prefix, {InPath, In}, {NotInPath, NotIn}}, {any_raw, Bin}, _Ctx, Acc0) ->
     Url = type_url(Bin),
-    [
-        violation(Element, Prefix ++ InPath, <<"any.in">>, <<"type URL must be in the allow list">>)
-     || In =/= [], not lists:member(Url, In)
-    ] ++
-        [
-            violation(
-                Element,
-                Prefix ++ NotInPath,
-                <<"any.not_in">>,
-                <<"type URL must not be in the block list">>
-            )
-         || lists:member(Url, NotIn)
-        ];
-eval({any, _Element, _Prefix, _In, _NotIn}, _Value, _Ctx) ->
-    [];
-eval({items, Element, Prefix, ItemPlan}, List, Ctx) when is_list(List) ->
-    lists:append([
-        with_rule_prefix(
-            Prefix, in_field(subscripted(Element, {index, I}), value(ItemPlan, Item, Ctx))
-        )
-     || {I, Item} <- lists:enumerate(0, List)
-    ]);
-eval({pairs, Element, Prefix, {KeyType, ValueType}, KeyPlan, ValuePlan}, Map, Ctx) when
-    is_map(Map)
-->
-    lists:append([
-        begin
-            Keyed = [KV#{for_key => true} || KV <- value(KeyPlan, K, Ctx)],
-            Valued = value(ValuePlan, V, Ctx),
-            At = (subscripted(Element, key_subscript(K)))#{
-                key_type => KeyType, value_type => ValueType
-            },
-            with_rule_prefix(Prefix, in_field(At, Keyed ++ Valued))
-        end
-     || {K, V} <- lists:sort(maps:to_list(Map))
-    ]).
+    Acc1 =
+        case In =/= [] andalso not lists:member(Url, In) of
+            true ->
+                [
+                    violation(
+                        Element,
+                        Prefix ++ InPath,
+                        <<"any.in">>,
+                        <<"type URL must be in the allow list">>
+                    )
+                    | Acc0
+                ];
+            false ->
+                Acc0
+        end,
+    case lists:member(Url, NotIn) of
+        true ->
+            [
+                violation(
+                    Element,
+                    Prefix ++ NotInPath,
+                    <<"any.not_in">>,
+                    <<"type URL must not be in the block list">>
+                )
+                | Acc1
+            ];
+        false ->
+            Acc1
+    end;
+eval({any, _Element, _Prefix, _In, _NotIn}, _Value, _Ctx, Acc) ->
+    Acc;
+eval({items, Element, Prefix, ItemPlan}, List, Ctx, Acc) when is_list(List) ->
+    items(List, 0, Element, Prefix, ItemPlan, Ctx, Acc);
+eval({pairs, Element, Prefix, Types, KeyPlan, ValuePlan}, Map, Ctx, Acc) when is_map(Map) ->
+    %% In key order, as a runtime error is the first one met.
+    maps:fold(
+        fun(K, V, A) ->
+            case {value(KeyPlan, K, Ctx, []), value(ValuePlan, V, Ctx, [])} of
+                {[], []} ->
+                    A;
+                {Keyed, Valued} ->
+                    {KeyType, ValueType} = Types,
+                    At = (subscripted(Element, key_subscript(K)))#{
+                        key_type => KeyType, value_type => ValueType
+                    },
+                    nested(Valued ++ [KV#{for_key => true} || KV <- Keyed], At, Prefix, A)
+            end
+        end,
+        Acc,
+        maps:iterator(Map, ordered)
+    ).
+
+items([], _I, _Element, _Prefix, _ItemPlan, _Ctx, Acc) ->
+    Acc;
+items([Item | Rest], I, Element, Prefix, ItemPlan, Ctx, Acc) ->
+    Acc1 =
+        case value(ItemPlan, Item, Ctx, []) of
+            [] -> Acc;
+            Violations -> nested(Violations, subscripted(Element, {index, I}), Prefix, Acc)
+        end,
+    items(Rest, I + 1, Element, Prefix, ItemPlan, Ctx, Acc1).
+
+%% A nested value's violations, newest first, added to `Acc' with their
+%% field paths starting at `Element' and their rule paths at `Prefix'.
+nested([], _Element, _Prefix, Acc) ->
+    Acc;
+nested(Violations, Element, Prefix, Acc) ->
+    with_rule_prefix(Prefix, in_field(Element, Violations)) ++ Acc.
 
 subscripted(Element, Subscript) -> Element#{subscript => Subscript}.
 
@@ -316,46 +372,46 @@ cel_value({any_raw, Bin}, #{provider := Provider}) ->
         {ok, Value} -> Value;
         {error, Error} -> runtime_error(Error)
     end;
-cel_value(List, Ctx) when is_list(List) ->
+cel_value([{any_raw, _} | _] = List, Ctx) ->
+    %% A repeated field's values are all Anys or none are.
     [cel_value(V, Ctx) || V <- List];
 cel_value(Value, _Ctx) ->
     Value.
 
 %%% Programs
 
-%% The violations of CEL programs with `this' bound to `This': a program
-%% fails with `false', or a non-empty string as its message.
-programs(Programs, This, Element, Prefix, #{now := Now}) ->
-    Activation = #{<<"this">> => This, <<"now">> => Now},
-    lists:filtermap(
-        fun(P) -> program(P, This, Activation, Element, Prefix) end,
-        Programs
-    ).
+%% The violations of CEL programs with `this' bound to `This', added to
+%% `Acc': a program fails with `false', or a non-empty string as its
+%% message.
+programs([], _This, _Element, _Prefix, _Ctx, Acc) ->
+    Acc;
+programs([P | Rest], This, Element, Prefix, Ctx, Acc) ->
+    programs(Rest, This, Element, Prefix, Ctx, program(P, This, Element, Prefix, Ctx, Acc)).
 
 %% A program whose native check tells passes or fails without running.
-program(#{native := Native} = P, This, Activation, Element, Prefix) when Native =/= undefined ->
+program(#{native := Native} = P, This, Element, Prefix, Ctx, Acc) when Native =/= undefined ->
     case Native(This) of
         pass ->
-            false;
+            Acc;
         fail when map_get(message, P) =/= <<>> ->
             #{id := Id, path := Path, message := Message} = P,
-            {true, violation(Element, Prefix ++ Path, Id, Message)};
+            [violation(Element, Prefix ++ Path, Id, Message) | Acc];
         _ ->
-            run(P, Activation, Element, Prefix)
+            run(P, This, Element, Prefix, Ctx, Acc)
     end;
-program(P, _This, Activation, Element, Prefix) ->
-    run(P, Activation, Element, Prefix).
+program(P, This, Element, Prefix, Ctx, Acc) ->
+    run(P, This, Element, Prefix, Ctx, Acc).
 
-run(#{program := Program, id := Id} = P, Activation, Element, Prefix) ->
-    case cel_expr:eval(Program, Activation) of
+run(#{program := Program, id := Id} = P, This, Element, Prefix, #{now := Now}, Acc) ->
+    case cel_expr:eval(Program, #{<<"this">> => This, <<"now">> => Now}) of
         {ok, true} ->
-            false;
+            Acc;
         {ok, <<>>} ->
-            false;
+            Acc;
         {ok, false} ->
-            {true, violation(Element, Prefix ++ maps:get(path, P), Id, false_message(P))};
+            [violation(Element, Prefix ++ maps:get(path, P), Id, false_message(P)) | Acc];
         {ok, Message} when is_binary(Message) ->
-            {true, violation(Element, Prefix ++ maps:get(path, P), Id, Message)};
+            [violation(Element, Prefix ++ maps:get(path, P), Id, Message) | Acc];
         {ok, Other} ->
             runtime_error([
                 "error evaluating ",

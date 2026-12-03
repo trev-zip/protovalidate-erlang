@@ -105,23 +105,29 @@ group(Bin, Number, Offset) ->
 %% malformed.
 -spec index(binary()) -> {ok, index()} | error.
 index(Bin) ->
-    case fields(Bin) of
-        {ok, Fields} ->
-            {ok,
-                maps:map(
-                    fun(_, Values) -> lists:reverse(Values) end,
-                    lists:foldl(
-                        fun({N, V}, Acc) ->
-                            maps:update_with(N, fun(Vs) -> [V | Vs] end, [V], Acc)
-                        end,
-                        #{},
-                        Fields
-                    )
-                )};
-        error ->
-            error
+    try index(Bin, #{}, false) of
+        {Index, false} -> {ok, Index};
+        {Index, true} -> {ok, maps:map(fun(_, Values) -> lists:reverse(Values) end, Index)}
+    catch
+        error:_ -> error
     end.
 
+%% The fields by number in one pass, each number's values last first, and
+%% whether a number has more than one, which need reversing.
+index(<<>>, Acc, Repeated) ->
+    {Acc, Repeated};
+index(Bin, Acc, Repeated) ->
+    {Key, Rest} = read_varint(Bin),
+    Number = Key bsr 3,
+    true = Number > 0,
+    {Value, Rest1} = value(Key band 7, Number, Rest),
+    case Acc of
+        #{Number := Values} -> index(Rest1, Acc#{Number := [Value | Values]}, true);
+        #{} -> index(Rest1, Acc#{Number => [Value]}, Repeated)
+    end.
+
+read_varint(<<0:1, B:7, Rest/binary>>) ->
+    {B, Rest};
 read_varint(Bin) ->
     read_varint(Bin, 0, 0).
 
