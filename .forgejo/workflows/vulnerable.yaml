@@ -38,3 +38,22 @@ jobs:
 
       - name: Run flake-checker
         run: flake-checker -f
+
+  gleam:
+    # zizmor: ignore[excessive-permissions]
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Initialize
+        uses: spotdemo4/nix-init@572569d9aa135d0d439a0b07cb819a0f4862c380 # v1.83.0
+        with:
+          github_token: ${{ secrets.GH_TOKEN }}
+          niks3_url: https://niks3.trev.zip
+          shell: vulnerable
+
+      - name: Run go_over on cel_expr
+        working-directory: cel_expr
+        run: go_over
+
+      - name: Run go_over on protovalidate
+        working-directory: protovalidate
+        run: go_over

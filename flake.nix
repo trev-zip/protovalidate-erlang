@@ -111,6 +111,7 @@
 
           vulnerable = pkgs.mkShell {
             packages = with pkgs; [
+              trev.go-over # gleam
               flake-checker # nix
               zizmor # actions
             ];
