@@ -35,7 +35,7 @@ let
       ];
     };
     modRoot = "go";
-    vendorHash = "sha256-rf1vBbuHoZ4Yt0MCkMXwAFQQWzolyObR2mbdSMWMNcM=";
+    vendorHash = "sha256-mAvBa0m3WTxIggrFE+RgCc+BFl29WuBzESbYlxSSc9Q=";
 
     nativeBuildInputs = [
       protobuf
