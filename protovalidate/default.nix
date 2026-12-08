@@ -11,7 +11,7 @@ let
 in
 (buildRebar3 (finalAttrs: {
   name = "protovalidate";
-  version = "0.2.0";
+  version = "0.2.1";
 
   # Rooted at the repository, with cel_expr's gleam.toml: when flake-release publishes protovalidate
   # without cel_expr, it reads the version of the path dependency on cel_expr from there and requires

@@ -2,7 +2,7 @@
 # the Erlang modules, the Gleam binding in src/cel_expr/, and the Erlang that
 # Gleam compiles it to, so rebar3 and mix build the package without Gleam.
 name = "cel_expr"
-version = "0.1.0"
+version = "0.1.1"
 description = "Common Expression Language (CEL) for Erlang, Elixir and Gleam"
 licences = ["MIT"]
 target = "erlang"
