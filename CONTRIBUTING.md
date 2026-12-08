@@ -21,7 +21,7 @@ direnv allow
 
 each package is a rebar3 project. `protovalidate` takes `cel_expr` from `_checkouts`, which links to `../cel_expr`
 
-`cel_expr`'s tests include [cel-spec](https://github.com/google/cel-spec)'s conformance tests, read from the directory `CEL_SPEC` names, which the development shell sets to the pinned cel-spec. `cel_expr/test/cel_expr_conformance_failures.eterm` lists the tests that are skipped or must fail, and why; when a change makes one pass, take it off the list
+`cel_expr`'s tests include CEL's conformance tests from [cel-conformance](https://github.com/cel-expr/cel-conformance), read from the directory `CEL_CONFORMANCE` names, which the development shell sets to the pinned cel-conformance. `cel_expr/test/cel_expr_conformance_failures.eterm` lists the tests that are skipped or must fail, and why; when a change makes one pass, take it off the list
 
 `matches()` runs on OTP's `re` unless an environment asks for the opt-in `re2` package. the tests, conformance tests included, run on the backend `CEL_EXPR_REGEX` names: `re`, or `re2`, which the development shell puts on the code path with `ERL_LIBS`
 

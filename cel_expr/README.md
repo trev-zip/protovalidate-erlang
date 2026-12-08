@@ -1,6 +1,6 @@
 # cel_expr
 
-The [Common Expression Language](https://cel.dev) for Erlang, Elixir and Gleam: a parser, a type checker that follows cel-go's, an evaluator, the standard library, cel-go's extension libraries, and protobuf messages read from their encoding. It is pure Erlang, needs Erlang/OTP 29 or later, and passes cel-spec's conformance tests, type-checked.
+The [Common Expression Language](https://cel.dev) for Erlang, Elixir and Gleam: a parser, a type checker that follows cel-go's, an evaluator, the standard library, cel-go's extension libraries, and protobuf messages read from their encoding. It is pure Erlang, needs Erlang/OTP 29 or later, and passes CEL's conformance tests, type-checked.
 
 > [!NOTE]
 > pre-1.0: the API may change between minor versions

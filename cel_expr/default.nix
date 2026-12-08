@@ -5,22 +5,22 @@
   callPackage,
   runCommand,
   protobuf,
-  # cel-spec, whose conformance tests the checks run
-  celSpec,
+  # cel-conformance, CEL's conformance tests, which the checks run
+  celConformance,
   # time zones for the tests, as systems keep them in /usr/share/zoneinfo
   tzdata,
 }:
 let
   inherit (beamMinimal29Packages) buildRebar3;
 
-  # The FileDescriptorSet of cel-spec's conformance protos, whose messages the conformance tests
+  # The FileDescriptorSet of cel-conformance's protos, whose messages the conformance tests
   # use.
-  celSpecDescriptors =
-    runCommand "cel-spec-descriptors.binpb" { nativeBuildInputs = [ protobuf ]; }
+  celConformanceDescriptors =
+    runCommand "cel-conformance-descriptors.binpb" { nativeBuildInputs = [ protobuf ]; }
       ''
-        protoc --include_imports --descriptor_set_out=$out -I ${celSpec}/proto \
-          ${celSpec}/proto/cel/expr/conformance/proto2/*.proto \
-          ${celSpec}/proto/cel/expr/conformance/proto3/*.proto
+        protoc --include_imports --descriptor_set_out=$out -I ${celConformance}/proto \
+          ${celConformance}/proto/cel/expr/conformance/proto2/*.proto \
+          ${celConformance}/proto/cel/expr/conformance/proto3/*.proto
       '';
 in
 (buildRebar3 {
@@ -45,8 +45,8 @@ in
   checkPhase = ''
     runHook preCheck
     export HOME=$(mktemp -d)
-    export CEL_SPEC=${celSpec}
-    export CEL_SPEC_DESCRIPTORS=${celSpecDescriptors}
+    export CEL_CONFORMANCE=${celConformance}
+    export CEL_CONFORMANCE_DESCRIPTORS=${celConformanceDescriptors}
     export TZDIR=${tzdata}/share/zoneinfo
     rebar3 eunit
     rebar3 xref
@@ -68,7 +68,7 @@ in
   (
     previous: {
       passthru = previous.passthru // {
-        inherit celSpecDescriptors;
+        inherit celConformanceDescriptors;
         gleam = callPackage ./gleam.nix { inherit (previous) version; };
       };
     }

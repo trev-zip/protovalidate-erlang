@@ -1,7 +1,7 @@
-%% cel-spec's simple conformance tests (tests/simple/testdata), read from the
-%% directory `CEL_SPEC' names, with the messages of its conformance protos
-%% from the FileDescriptorSet `CEL_SPEC_DESCRIPTORS' names: the Nix build and
-%% development shell set both.
+%% CEL's simple conformance tests (cel-conformance's tests/simple/testdata),
+%% read from the directory `CEL_CONFORMANCE' names, with the messages of its
+%% conformance protos from the FileDescriptorSet `CEL_CONFORMANCE_DESCRIPTORS'
+%% names: the Nix build and development shell set both.
 %%
 %% cel_expr_conformance_failures.eterm lists, with why, the tests that are
 %% not run (`{skip, {File, Section, Test}, Reason}': whole files for
@@ -23,7 +23,7 @@ conformance_test_() ->
     case cases() of
         undefined ->
             ?debugMsg(
-                "CEL_SPEC or CEL_SPEC_DESCRIPTORS is not set: skipping cel-spec's conformance tests"
+                "CEL_CONFORMANCE or CEL_CONFORMANCE_DESCRIPTORS is not set: skipping CEL's conformance tests"
             ),
             [];
         Cases ->
@@ -54,7 +54,7 @@ check(Key, Test, Entries) ->
 %%% Cases
 
 cases() ->
-    case {os:getenv("CEL_SPEC"), os:getenv("CEL_SPEC_DESCRIPTORS")} of
+    case {os:getenv("CEL_CONFORMANCE"), os:getenv("CEL_CONFORMANCE_DESCRIPTORS")} of
         {Dir, Descriptors} when Dir =:= false; Descriptors =:= false ->
             undefined;
         {Dir, _} ->
@@ -472,7 +472,7 @@ json_entry(E) ->
 provider() ->
     case persistent_term:get(?MODULE, undefined) of
         undefined ->
-            {ok, Encoded} = file:read_file(os:getenv("CEL_SPEC_DESCRIPTORS")),
+            {ok, Encoded} = file:read_file(os:getenv("CEL_CONFORMANCE_DESCRIPTORS")),
             {ok, Provider} = cel_expr_pb:provider(Encoded),
             persistent_term:put(?MODULE, Provider),
             Provider;

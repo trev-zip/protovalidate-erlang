@@ -18,9 +18,9 @@
       inputs.systems.follows = "systems";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # cel-spec's conformance tests, which cel_expr runs
-    cel-spec = {
-      url = "github:google/cel-spec";
+    # CEL's conformance tests, which cel_expr runs
+    cel-conformance = {
+      url = "github:cel-expr/cel-conformance";
       flake = false;
     };
     # protovalidate's rules and conformance tests, which protovalidate runs
@@ -34,7 +34,7 @@
     {
       self,
       trevpkgs,
-      cel-spec,
+      cel-conformance,
       protovalidate,
       ...
     }:
@@ -45,10 +45,10 @@
         devShells = {
           default = pkgs.mkShell {
             shellHook = pkgs.trev.shellhook.ref;
-            # cel_expr's conformance tests read cel-spec, and its protos' descriptors, from here
+            # cel_expr's conformance tests read cel-conformance, and its protos' descriptors, from here
             env = {
-              CEL_SPEC = "${cel-spec}";
-              CEL_SPEC_DESCRIPTORS = "${self.packages.${system}.cel_expr.celSpecDescriptors}";
+              CEL_CONFORMANCE = "${cel-conformance}";
+              CEL_CONFORMANCE_DESCRIPTORS = "${self.packages.${system}.cel_expr.celConformanceDescriptors}";
               # protovalidate/test/proto/generate.sh reads buf/validate/validate.proto from here
               PROTOVALIDATE = "${protovalidate}";
               # the re2 package, so that CEL_EXPR_REGEX=re2 runs the tests on RE2
@@ -120,7 +120,7 @@
 
         # nix build [#...]
         packages = {
-          cel_expr = pkgs.callPackage ./cel_expr { celSpec = cel-spec; };
+          cel_expr = pkgs.callPackage ./cel_expr { celConformance = cel-conformance; };
           # the re2 package's NIF, for cel_expr's opt-in re2 regex backend
           erlang-re2 = pkgs.callPackage ./cel_expr/re2.nix { };
           protovalidate-conformance = pkgs.callPackage ./protovalidate/conformance.nix {

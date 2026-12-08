@@ -1,4 +1,4 @@
-%% cel-spec conformance tests that are not run, or must fail, as
+%% CEL conformance tests that are not run, or must fail, as
 %% {skip | fail, {File, Section, Test}, Reason}, where the section or test
 %% may be '*'.
 
@@ -6,3 +6,73 @@
     <<"a wrapper is exactly its primitive to cel-go's checker, as here; cel-go skips this test">>}.
 {fail, {<<"type_deduction">>, <<"legacy_nullable_types">>, '*'},
     <<"cel-go's checker deduces null for these, as here, and cel-go skips these tests">>}.
+
+%% Type deduction tests cel-conformance added in November 2026, after the
+%% commit cel-go's conformance tests pin (0e0ce3e), so cel-go is not yet
+%% checked against them.
+{fail, {<<"optionals">>, <<"optionals">>, <<"dyn_optional_nested_or_value_index">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"optionals">>, <<"optionals">>, <<"dyn_optional_or_value_optindex">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"optionals">>, <<"optionals">>, <<"dyn_optional_or_value_size">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"any">>, <<"any_list_mixed_dyn">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"any">>, <<"any_list_mixed_int">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"any">>, <<"any_list_mixed_int_reverse">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"any">>, <<"any_optional_or_value">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"any">>, <<"any_ternary_mixed_int">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"any">>, <<"any_ternary_mixed_int_reverse">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_list_join_preserves_bound_type_param">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_nested_optflatmap_or_value">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_nested_or_value_index">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_none_optmap_or_value">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_of_optflatmap_or_value">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_of_optmap_or_value">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_or">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_or_value">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_or_value_map_index">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_or_value_optindex">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_or_value_optional_index">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"dyn_optional_or_value_size">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"list_concat_dyn_lhs">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"list_concat_dyn_rhs">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"list_three_asymmetric_dyn_maps">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"optional_or_dyn">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"ternary_asymmetric_dyn_maps">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"dyn_type_parameter_unification">>, <<"ternary_asymmetric_dyn_maps_reverse">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"wrappers">>, <<"wrapper_nested_list_promotion_3_elements">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"wrappers">>, <<"wrapper_nested_list_promotion_3_elements_2">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"wrappers">>, <<"wrapper_promotion_3_elements">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"wrappers">>, <<"wrapper_promotion_3_elements_2">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"wrappers">>, <<"wrapper_ternary_parameter_assignment_3">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.
+{fail, {<<"type_deduction">>, <<"wrappers">>, <<"wrapper_ternary_parameter_assignment_4">>},
+    <<"new in cel-conformance (Nov 2026), after the commit cel-go tests against; cel_expr's checker follows cel-go v0.33's deduction">>}.

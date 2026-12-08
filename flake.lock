@@ -1,18 +1,18 @@
 {
   "nodes": {
-    "cel-spec": {
+    "cel-conformance": {
       "flake": false,
       "locked": {
-        "lastModified": 1794610267,
-        "narHash": "sha256-ym7Ais3hsp47ZGox6kLQydAZ3wGRFhb1fVFItby+/Qo=",
-        "owner": "google",
-        "repo": "cel-spec",
-        "rev": "3dd8162270505540492e4198a35717c173e1506a",
+        "lastModified": 1796693067,
+        "narHash": "sha256-igUObvmy+BMVQxC7e3Y9iFLKpCLxvb/vcrNhHKOwRo0=",
+        "owner": "cel-expr",
+        "repo": "cel-conformance",
+        "rev": "dc31c15c6ce7fe08b7f40d57794ec1f0518792ea",
         "type": "github"
       },
       "original": {
-        "owner": "google",
-        "repo": "cel-spec",
+        "owner": "cel-expr",
+        "repo": "cel-conformance",
         "type": "github"
       }
     },
@@ -50,7 +50,7 @@
     },
     "root": {
       "inputs": {
-        "cel-spec": "cel-spec",
+        "cel-conformance": "cel-conformance",
         "nixpkgs": "nixpkgs",
         "protovalidate": "protovalidate",
         "systems": "systems",
