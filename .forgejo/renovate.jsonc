@@ -7,6 +7,8 @@
   "platform": "forgejo",
   "endpoint": "https://trev.zip/api/v1",
   "repositories": ["llc/protovalidate-erlang"],
+  // the postUpgradeTasks below, which update the hashes of the Go modules' vendored dependencies
+  "allowedCommands": ["^nix-update --flake --version=skip (protovalidate-conformance|bench\\.go)$"],
 
   // repository
   "extends": ["config:recommended"],
@@ -26,7 +28,15 @@
   "lockFileMaintenance": {
     "enabled": true,
     "automerge": true,
-    "schedule": ["* * * * 0"] // sunday
+    "schedule": ["* * * * 0"], // sunday
+    // it updates the protovalidate input, whose tools module protovalidate/conformance.nix builds
+    // with its vendored dependencies' hash. nix-update builds them again for the hash, where Nix
+    // would reuse the dependencies it has under the old hash
+    "postUpgradeTasks": {
+      "commands": ["nix-update --flake --version=skip protovalidate-conformance"],
+      "fileFilters": ["protovalidate/conformance.nix"],
+      "executionMode": "branch"
+    }
   },
   "packageRules": [
     {
@@ -57,13 +67,16 @@
     },
 
     // bench/go is the benchmarks' Go side, whose vendored dependencies bench/default.nix has
-    // the hash of, which Renovate does not update, so the update's checks fail until it is
-    // updated by hand and it is not automerged
+    // the hash of, which nix-update updates
     {
       "matchManagers": ["gomod"],
       "addLabels": ["go"],
       "postUpdateOptions": ["gomodTidy"],
-      "automerge": false
+      "postUpgradeTasks": {
+        "commands": ["nix-update --flake --version=skip bench.go"],
+        "fileFilters": ["bench/default.nix"],
+        "executionMode": "branch"
+      }
     },
 
     // cel_expr/re2.nix builds the re2 package's NIF for the re2 regex backend's checks. Renovate

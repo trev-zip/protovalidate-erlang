@@ -11,6 +11,8 @@ buildGoModule {
   src = protovalidateSrc;
   modRoot = "tools";
   subPackages = [ "protovalidate-conformance" ];
+  # It changes when the protovalidate input's tools/go.mod does: after updating the input, run
+  # `nix-update --flake --version=skip protovalidate-conformance`, as Renovate does.
   vendorHash = "sha256-ozG2G4iRGT/kleNZLi0e84H8T7LPq/at+fxatUJr268=";
   # The repository is a Go workspace of the one module.
   env.GOWORK = "off";

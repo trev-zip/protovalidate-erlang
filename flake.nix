@@ -106,6 +106,8 @@
               # the gleam manager updates cel_expr/manifest.toml and protovalidate/manifest.toml
               # with it
               gleam
+              # postUpgradeTasks update the Go modules' vendorHash with it
+              nix-update
             ];
           };
 
