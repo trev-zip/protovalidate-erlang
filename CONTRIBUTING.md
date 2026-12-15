@@ -59,6 +59,12 @@ elixir/test.sh
 nix run .#bench
 ```
 
+after changing the benchmarks' go dependencies (`bench/go/go.mod`) or updating the `protovalidate` input, whose conformance harness is a go module too, update `bench/go/go.sum` and the modules' `gomod2nix.toml`:
+
+```sh
+nix run .#update-go-deps
+```
+
 ### format
 
 ```sh

@@ -8,8 +8,8 @@ includes = ["*.nix"]
 command = "oxfmt"
 options = ["--write"]
 includes = ["*.json", "*.jsonc", "*.yaml", "*.toml", "*.md"]
-# Gleam writes its manifests.
-excludes = ["**/manifest.toml"]
+# Gleam writes its manifests, and gomod2nix the Go modules' dependencies.
+excludes = ["**/manifest.toml", "**/gomod2nix.toml"]
 
 [formatter.erlfmt]
 command = "erlfmt"

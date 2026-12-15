@@ -7,8 +7,8 @@
   "platform": "forgejo",
   "endpoint": "https://trev.zip/api/v1",
   "repositories": ["llc/protovalidate-erlang"],
-  // the postUpgradeTasks below, which update the hashes of the Go modules' vendored dependencies
-  "allowedCommands": ["^nix-update --flake --version=skip (protovalidate-conformance|bench\\.go)$"],
+  // the postUpgradeTasks below, which update the Go modules' dependencies
+  "allowedCommands": ["^nix run \\.#update-go-deps$"],
 
   // repository
   "extends": ["config:recommended"],
@@ -29,12 +29,10 @@
     "enabled": true,
     "automerge": true,
     "schedule": ["* * * * 0"], // sunday
-    // it updates the protovalidate input, whose tools module protovalidate/conformance.nix builds
-    // with its vendored dependencies' hash. nix-update builds them again for the hash, where Nix
-    // would reuse the dependencies it has under the old hash
+    // it updates the protovalidate input, whose tools module protovalidate/conformance builds
+    // from protovalidate/conformance/gomod2nix.toml, which update-go-deps writes
     "postUpgradeTasks": {
-      "commands": ["nix-update --flake --version=skip protovalidate-conformance"],
-      "fileFilters": ["protovalidate/conformance.nix"],
+      "commands": ["nix run .#update-go-deps"],
       "executionMode": "branch"
     }
   },
@@ -66,15 +64,16 @@
       "addLabels": ["gleam"]
     },
 
-    // bench/go is the benchmarks' Go side, whose vendored dependencies bench/default.nix has
-    // the hash of, which nix-update updates
+    // bench/go is the benchmarks' Go side. Renovate's go mod tidy can't load its packages, as
+    // they import the messages' Go code, which isn't in the repository, so update-go-deps
+    // generates it, then updates go.sum and gomod2nix.toml, whose entry per module keeps
+    // updates from conflicting
     {
       "matchManagers": ["gomod"],
       "addLabels": ["go"],
-      "postUpdateOptions": ["gomodTidy"],
+      "skipArtifactsUpdate": true,
       "postUpgradeTasks": {
-        "commands": ["nix-update --flake --version=skip bench.go"],
-        "fileFilters": ["bench/default.nix"],
+        "commands": ["nix run .#update-go-deps"],
         "executionMode": "branch"
       }
     },

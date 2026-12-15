@@ -43,4 +43,4 @@ bench-erlang -profile call_time -filter validate/scalars_valid
 - [`cel.tsv`](cel.tsv): the CEL expressions, and the variables they're evaluated with
 - [`erlang/protovalidate_bench.erl`](erlang/protovalidate_bench.erl): the Erlang side
 - [`go`](go): the Go side, which writes the messages and compares the results
-- [`default.nix`](default.nix): the `bench` package. its Go module's dependencies are vendored by hash: after changing `go/go.mod`, update `vendorHash` with `nix-update --flake --version=skip bench.go`, as Renovate does
+- [`default.nix`](default.nix): the `bench` package. its Go module's dependencies are `go/gomod2nix.toml`'s: after changing `go/go.mod`, update `go/go.sum` and `go/gomod2nix.toml` with `nix run .#update-go-deps`, as Renovate does

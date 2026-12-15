@@ -32,7 +32,7 @@ mkGleamPackage (finalAttrs: {
       (lib.fileset.difference (sources ./.) (
         lib.fileset.unions [
           ./_checkouts
-          ./conformance.nix
+          ./conformance
         ]
       ))
       (sources ../cel_expr)

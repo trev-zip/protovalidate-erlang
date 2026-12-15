@@ -24,6 +24,8 @@ in
           ./checks.nix
           ./default.nix
           ./gleam.nix
+          # protovalidate's conformance harness, which the checks run
+          ./conformance
           (lib.fileset.maybeMissing ./_build)
           (lib.fileset.maybeMissing ./build)
           # links for local builds; the build copies what they link
