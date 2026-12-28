@@ -1,6 +1,6 @@
 {application, cel_expr, [
     {description, "Common Expression Language (CEL) for Erlang, Elixir and Gleam"},
-    {vsn, "0.1.1"},
+    {vsn, "0.2.0"},
     {registered, []},
     {applications, [kernel, stdlib]},
     {env, []},
