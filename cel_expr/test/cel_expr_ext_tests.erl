@@ -12,6 +12,7 @@
     network,
     optional,
     protos,
+    regex,
     sets,
     strings
 ]).
@@ -74,6 +75,124 @@ eval_test_() ->
         ]
     ].
 
+%% The regex extension, beyond the conformance tests, on the backend
+%% `CEL_EXPR_REGEX' names: each function with its pattern as a constant,
+%% which compiles once, and as a variable.
+regex_test_() ->
+    [
+        {iolist_to_binary(io_lib:format("~ts ~tp ~tp", [Function, S, [Pattern | Args]])), fun() ->
+            Variables = #{<<"s">> => S, <<"p">> => Pattern},
+            Rest = [[<<", ">>, literal(Arg)] || Arg <- Args],
+            [
+                ?assertEqual(
+                    Expected,
+                    eval([Function, <<"(s, ">>, P, Rest, <<")">>], regex_env(), Variables)
+                )
+             || P <- [<<"p">>, literal(Pattern)]
+            ]
+        end}
+     || {Function, S, Pattern, Args, Expected} <- [
+            {<<"regex.extract">>, <<"ab">>, <<"x*">>, [], {ok, {optional, <<>>}}},
+            {<<"regex.extract">>, <<"ab">>, <<"a(x)?">>, [], {ok, optional_none}},
+            {<<"regex.extract">>, <<"b">>, <<"(a)|b">>, [], {ok, optional_none}},
+            %% More groups than one are an error even without a match.
+            {<<"regex.extract">>, <<"x">>, <<"(a)(b)">>, [],
+                {error, <<"regular expression has more than one capturing group: '(a)(b)'">>}},
+            {<<"regex.extract">>, <<"(a)(b)">>, <<"[(](a)\\)\\(b\\Q)">>, [],
+                {ok, {optional, <<"a">>}}},
+            {<<"regex.extractAll">>, <<"abc">>, <<"b*">>, [], {ok, [<<>>, <<"b">>, <<>>]}},
+            {<<"regex.extractAll">>, <<"a\nb">>, <<"(?m)^.">>, [], {ok, [<<"a">>, <<"b">>]}},
+            {<<"regex.extractAll">>, <<>>, <<"a">>, [], {ok, []}},
+            %% The first alternative that matches wins, though it is empty.
+            {<<"regex.replace">>, <<"aa">>, <<"|a">>, [<<"-">>], {ok, <<"-a-a-">>}},
+            {<<"regex.replace">>, <<"aab">>, <<"a*?">>, [<<"-">>], {ok, <<"-a-a-b-">>}},
+            {<<"regex.replace">>, <<"a\nb">>, <<"$">>, [<<"-">>], {ok, <<"a\nb-">>}},
+            {<<"regex.replace">>, <<"a\n">>, <<"(?m)$">>, [<<"-">>], {ok, <<"a-\n-">>}},
+            {<<"regex.replace">>, <<"a\nb">>, <<"\\B|\n">>, [<<"-">>], {ok, <<"a-b">>}},
+            %% RE2 itself has \B match between a character's bytes too.
+            {<<"regex.replace">>, <<"\x{e9}\n"/utf8>>, <<"\\B">>, [<<"-">>],
+                {ok, <<"-\x{e9}-\n-"/utf8>>}},
+            %% Flags, and quotes without an end, stay in the pattern.
+            {<<"regex.replace">>, <<"AbB">>, <<"(?iU)b+">>, [<<"[\\0]">>], {ok, <<"A[b][B]">>}},
+            {<<"regex.replace">>, <<"a.b.">>, <<"\\Q.">>, [<<"!">>], {ok, <<"a!b!">>}},
+            {<<"regex.replace">>, <<"a\\b">>, <<"\\Qa\\E\\\\\\Qb">>, [<<"\\0\\\\">>],
+                {ok, <<"a\\b\\">>}},
+            {<<"regex.replace">>, <<"ab">>, <<"(?P<x>a)(?:b)(c)?">>, [<<"\\1\\2\\10">>],
+                {ok, <<"aa0">>}},
+            {<<"regex.replace">>, <<"\x{e9}\x{1F600}"/utf8>>, <<".">>, [<<"\\0\x{2603}"/utf8>>, 1],
+                {ok, <<"\x{e9}\x{2603}\x{1F600}"/utf8>>}},
+            %% As in cel-go, the replacement is only read for a match, and
+            %% nothing is for none.
+            {<<"regex.replace">>, <<"a">>, <<"b">>, [<<"\\9">>], {ok, <<"a">>}},
+            {<<"regex.replace">>, <<"a">>, <<"(">>, [<<"b">>, 0], {ok, <<"a">>}},
+            {<<"regex.replace">>, <<"a">>, <<"a">>, [<<"\\1">>],
+                {error,
+                    <<"invalid replacement string: '\\1' references group 1 but regex has only 0 group(s)">>}},
+            {<<"regex.replace">>, <<"a">>, <<"a">>, [<<"\\">>],
+                {error, <<"invalid replacement string: '\\' \\ not allowed at end">>}},
+            {<<"regex.replace">>, <<"a">>, <<"a">>, [<<"\\x">>],
+                {error,
+                    <<"invalid replacement string: '\\x' \\ must be followed by a digit or \\">>}}
+        ]
+    ].
+
+%% Patterns that only compile once they are put in a group are refused, as
+%% are those only re has.
+regex_invalid_test_() ->
+    [
+        {Pattern,
+            ?_assertMatch(
+                {error, <<"invalid regular expression '", _/binary>>},
+                eval(<<"regex.replace('a', p, '')">>, regex_env(), #{<<"p">> => Pattern})
+            )}
+     || Pattern <- [<<"a)(?:b">>, <<"a)|(b">>, <<"(?=a)">>, <<"(a)\\1">>, <<"a\\">>, <<"[a">>]
+    ].
+
+%% Finding every match takes time linear in the subject, where checking
+%% that all of it is UTF-8 for each would take minutes.
+regex_linear_test_() ->
+    S = binary:copy(<<"ab">>, 200000),
+    Source = <<"regex.replace(s, 'x*', '') == s && size(regex.extractAll(s, 'a')) == 200000">>,
+    {timeout, 30, ?_assertEqual({ok, true}, eval(Source, regex_env(), #{<<"s">> => S}))}.
+
+regex_env_test() ->
+    Extension = #{extensions => [regex]},
+    ?assertMatch(
+        {error, [#{message := <<"the regex extension needs the optional extension">>}]},
+        cel_expr:compile(<<"regex.replace('a', 'a', 'b')">>, Extension)
+    ),
+    %% Arguments of other types have no overload.
+    ?assertEqual(
+        {error, <<"no such overload: regex.replace(int, string, string)">>},
+        eval(<<"regex.replace(1, 'a', 'b')">>, regex_env(), #{})
+    ),
+    ?assertMatch(
+        {error, [#{message := <<"found no matching overload for 'extract'", _/binary>>}]},
+        eval(<<"regex.extract('a', 1)">>, (regex_env())#{variables => #{}}, #{})
+    ),
+    %% A custom function in the place of one gets its pattern as it is.
+    Custom = #{{<<"regex.extract">>, global} => fun([_, Pattern]) -> Pattern end},
+    ?assertEqual(
+        {ok, <<"p">>},
+        eval(<<"regex.extract('a', 'p')">>, (regex_env())#{functions => Custom}, #{})
+    ).
+
+regex_env() ->
+    Backend =
+        case os:getenv("CEL_EXPR_REGEX") of
+            "re2" -> re2;
+            _ -> re
+        end,
+    #{extensions => [optional, regex], regex => Backend}.
+
+%% A string or int as CEL writes it.
+literal(N) when is_integer(N) -> integer_to_binary(N);
+literal(S) -> [$', [escape(C) || <<C/utf8>> <= S], $'].
+
+escape($\n) -> <<"\\n">>;
+escape($\\) -> <<"\\\\">>;
+escape(C) -> <<C/utf8>>.
+
 %% Macros check their arguments as they expand.
 macro_error_test_() ->
     [
@@ -109,7 +228,10 @@ block_type_test() ->
     ).
 
 eval(Source, Env) ->
+    eval(Source, Env, #{}).
+
+eval(Source, Env, Activation) ->
     case cel_expr:compile(Source, Env) of
-        {ok, Program} -> cel_expr:eval(Program, #{});
+        {ok, Program} -> cel_expr:eval(Program, Activation);
         {error, _} = Error -> Error
     end.

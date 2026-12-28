@@ -30,8 +30,9 @@
 %% `provider' reads messages, `extensions' adds extension libraries (see
 %% {@link cel_expr}), `functions' adds or replaces functions, `constants'
 %% binds variables whose values are known when the expression is planned,
-%% which planning folds into it, and `regex' is what runs `matches' (`re'
-%% unless it says otherwise, or `re2'; see {@link cel_expr}).
+%% which planning folds into it, and `regex' is what runs `matches' and the
+%% regex extension (`re' unless it says otherwise, or `re2'; see
+%% {@link cel_expr}).
 -type env() :: #{
     container => binary(),
     constants => #{binary() => cel_expr_value:value()},
@@ -51,6 +52,7 @@
     | network
     | optional
     | protos
+    | regex
     | sets
     | strings.
 
@@ -89,6 +91,7 @@
 plan(#{expr := Expr}, Options) ->
     Provider = maps:get(provider, Options, undefined),
     Extensions = maps:get(extensions, Options, []),
+    Ctx = #{provider => Provider, regex => maps:get(regex, Options, re)},
     Env = #env{
         container = maps:get(container, Options, <<>>),
         constants = maps:get(constants, Options, #{}),
@@ -101,7 +104,7 @@ plan(#{expr := Expr}, Options) ->
                     maps:merge_with(
                         fun(_, First, Second) -> either(First, Second) end,
                         Acc,
-                        extension_functions(Extension, Provider)
+                        extension_functions(Extension, Ctx)
                     )
                 end,
                 #{},
@@ -109,30 +112,32 @@ plan(#{expr := Expr}, Options) ->
             ),
             maps:get(functions, Options, #{})
         ),
-        ctx = #{provider => Provider, regex => maps:get(regex, Options, re)},
+        ctx = Ctx,
         optional = lists:member(optional, Extensions),
         block = lists:member(bindings, Extensions),
         network = lists:member(network, Extensions)
     },
     p(Expr, #{}, Env).
 
-extension_functions(strings, _Provider) ->
+extension_functions(strings, _Ctx) ->
     cel_expr_ext_strings:functions();
-extension_functions(optional, Provider) ->
+extension_functions(optional, #{provider := Provider}) ->
     cel_expr_ext_optional:functions(Provider);
-extension_functions(comprehensions, _Provider) ->
+extension_functions(comprehensions, _Ctx) ->
     #{{<<"cel.@mapInsert">>, global} => fun map_insert/1};
-extension_functions(encoders, _Provider) ->
+extension_functions(encoders, _Ctx) ->
     cel_expr_ext_encoders:functions();
-extension_functions(lists, Provider) ->
+extension_functions(lists, #{provider := Provider}) ->
     cel_expr_ext_lists:functions(Provider);
-extension_functions(math, _Provider) ->
+extension_functions(math, _Ctx) ->
     cel_expr_ext_math:functions();
-extension_functions(network, _Provider) ->
+extension_functions(network, _Ctx) ->
     cel_expr_ext_network:functions();
-extension_functions(sets, Provider) ->
+extension_functions(regex, #{regex := Backend}) ->
+    cel_expr_ext_regex:functions(Backend);
+extension_functions(sets, #{provider := Provider}) ->
     cel_expr_ext_sets:functions(Provider);
-extension_functions(Extension, _Provider) when
+extension_functions(Extension, _Ctx) when
     Extension =:= bindings; Extension =:= block; Extension =:= protos
 ->
     #{}.
@@ -617,10 +622,23 @@ call(Name, Style, Args, Env) ->
         {stdlib, Ctx} ->
             all(Args, fun(Values) -> cel_expr_stdlib:call(Name, Style, Values, Ctx) end);
         {custom, Fun} ->
-            {dyn, fun(Act) -> custom(Name, Fun, [run(A, Act) || A <- Args]) end};
+            Compiled = constant_regex(Name, Fun, Args, Env),
+            {dyn, fun(Act) -> custom(Name, Compiled, [run(A, Act) || A <- Args]) end};
         undefined ->
             unknown_function(Name, Args)
     end.
+
+%% A function of the regex extension called with a constant pattern, with
+%% the pattern compiled once, or any other function as it is.
+constant_regex(Name, Fun, [_, {const, Pattern} | _], #env{ctx = #{regex := Backend}}) when
+    is_binary(Pattern)
+->
+    case erlang:fun_info(Fun, module) of
+        {module, cel_expr_ext_regex} -> cel_expr_ext_regex:function(Name, Pattern, Backend);
+        _ -> Fun
+    end;
+constant_regex(_Name, Fun, _Args, _Env) ->
+    Fun.
 
 %% A call of a function that is not defined, which fails once its
 %% arguments are evaluated without error.

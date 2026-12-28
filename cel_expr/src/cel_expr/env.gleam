@@ -43,6 +43,10 @@ pub type Extension {
   Optional
   /// `proto.getExt` and `proto.hasExt`.
   Protos
+  /// `regex.extract`, `regex.extractAll` and `regex.replace`, on what
+  /// `regex` says runs `matches`. It needs `Optional` too: without it,
+  /// compiling fails.
+  Regex
   /// `sets.contains`, `sets.equivalent` and `sets.intersects`.
   Sets
   /// The strings extension: `charAt`, `indexOf`, `format`, `split` and the
@@ -50,7 +54,8 @@ pub type Extension {
   Strings
 }
 
-/// What runs `matches`, whose patterns have RE2's syntax.
+/// What runs `matches` and the regex extension, whose patterns have RE2's
+/// syntax.
 pub type Regex {
   /// OTP's `re`, the default, which refuses patterns it would run with
   /// another meaning than RE2's, such as lookarounds and backreferences,
@@ -138,7 +143,8 @@ pub fn provider(env: Env, provider: Provider) -> Env {
   Env(..env, provider: Some(provider))
 }
 
-/// What runs `matches`: `Re` unless this says otherwise.
+/// What runs `matches` and the regex extension: `Re` unless this says
+/// otherwise.
 pub fn regex(env: Env, regex: Regex) -> Env {
   Env(..env, regex: regex)
 }

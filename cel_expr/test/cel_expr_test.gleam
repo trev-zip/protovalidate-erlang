@@ -184,6 +184,15 @@ pub fn regex_test() {
   }
 }
 
+pub fn regex_extension_test() {
+  let env =
+    env.new() |> env.checked |> env.extensions([env.Optional, env.Regex])
+  eval("regex.extract('id:12', 'id:([0-9]+)')", env, [])
+  |> should.equal(Ok(value.Optional(Some(value.String("12")))))
+  eval("regex.replace('a-b', '(a)-(b)', r'\\2-\\1')", env, [])
+  |> should.equal(Ok(value.String("b-a")))
+}
+
 @external(erlang, "file", "read_file")
 fn read_file(path: String) -> Result(BitArray, Dynamic)
 

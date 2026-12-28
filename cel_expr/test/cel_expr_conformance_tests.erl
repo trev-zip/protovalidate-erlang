@@ -128,6 +128,7 @@ run_test(Test) ->
         network,
         optional,
         protos,
+        regex,
         sets,
         strings
     ],

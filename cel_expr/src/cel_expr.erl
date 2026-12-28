@@ -38,10 +38,11 @@
 %% comprehensions), `encoders' ({@link cel_expr_ext_encoders}), `lists'
 %% ({@link cel_expr_ext_lists}), `math' ({@link cel_expr_ext_math}),
 %% `network' ({@link cel_expr_ext_network}), `protos' (`proto.getExt' and
-%% `proto.hasExt'), `sets' ({@link cel_expr_ext_sets}), and `block', the
+%% `proto.hasExt'), `regex' ({@link cel_expr_ext_regex}, which needs
+%% `optional' too), `sets' ({@link cel_expr_ext_sets}), and `block', the
 %% test-only macros cel-go's conformance tests write `cel.@block' with.
 %%
-%% `matches' takes RE2's syntax, which OTP's `re' runs by default, refusing
+%% `matches', as the regex extension, takes RE2's syntax, which OTP's `re' runs by default, refusing
 %% patterns it would run with another meaning, such as lookarounds and
 %% backreferences, and limiting how far it backtracks. `regex => re2' runs
 %% patterns on RE2 itself, through the NIF of the re2 package
@@ -62,7 +63,7 @@
 %% `variables' declares the variables' types (with `function_types'
 %% declaring custom functions' overloads, as argument types, a receiver's
 %% first, and a result type), and evaluated (see {@link cel_expr_eval}),
-%% with `regex' choosing what runs `matches'.
+%% with `regex' choosing what runs `matches' and the regex extension.
 -type env() :: #{
     parse => parse_options(),
     variables => #{binary() => cel_expr_types:type()},
@@ -111,12 +112,23 @@ compile(Source) ->
 
 %% @doc Compiles the CEL expression `Source' for evaluation in `Env'. An
 %% environment whose `regex' backend cannot be used, such as `re2' without
-%% the re2 package, fails to compile anything.
+%% the re2 package, fails to compile anything, as does one with the regex
+%% extension but not the optional one, whose types `regex.extract' gives.
 -spec compile(unicode:chardata(), env()) -> {ok, program()} | {error, [parse_error()]}.
 compile(Source, Env) ->
-    case cel_expr_stdlib:regex_backend(maps:get(regex, Env, re)) of
-        ok -> compile_checked(Source, Env);
-        {error, Message} -> {error, [#{message => Message, location => none}]}
+    maybe
+        ok ?= cel_expr_stdlib:regex_backend(maps:get(regex, Env, re)),
+        ok ?= required_extensions(maps:get(extensions, Env, [])),
+        compile_checked(Source, Env)
+    else
+        {error, Message} when is_binary(Message) ->
+            {error, [#{message => Message, location => none}]}
+    end.
+
+required_extensions(Extensions) ->
+    case lists:member(regex, Extensions) andalso not lists:member(optional, Extensions) of
+        true -> {error, <<"the regex extension needs the optional extension">>};
+        false -> ok
     end.
 
 compile_checked(Source, Env) ->

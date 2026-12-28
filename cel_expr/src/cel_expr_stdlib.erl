@@ -11,25 +11,31 @@
 -module(cel_expr_stdlib).
 
 -export([call/4, defines/2, regex/2, matches/2, regex_backend/1]).
+-export([regex_search/2, regex_groups/1, regex_find/3]).
 
--export_type([style/0, context/0, regex_backend/0, regex/0]).
+-export_type([style/0, context/0, regex_backend/0, regex/0, regex_search/0]).
 
 %% The re2 package is optional: its functions are called only on the re2
 %% backend, which `regex_backend/1' checks is there.
 -ignore_xref([{re2, compile, 1}, {re2, match, 3}]).
--dialyzer({no_unknown, [regex/2, match/2]}).
+-dialyzer({no_unknown, [regex_compile/3, regex_run/4]}).
 
 %% Whether a function is called as `f(x)' or as `x.f()'.
 -type style() :: global | receiver.
 
-%% What runs `matches': OTP's `re', which refuses patterns it would run
-%% with another meaning than RE2's and limits backtracking, or the NIF of
-%% the re2 package (https://hex.pm/packages/re2), which runs RE2 itself, in
-%% time linear in the subject, for an application that depends on it.
+%% What runs `matches' and the regex extension: OTP's `re', which refuses
+%% patterns it would run with another meaning than RE2's and limits
+%% backtracking, or the NIF of the re2 package
+%% (https://hex.pm/packages/re2), which runs RE2 itself, in time linear in
+%% the subject, for an application that depends on it.
 -type regex_backend() :: re | re2.
 
 %% A compiled regular expression.
 -opaque regex() :: {regex, re, re:mp()} | {regex, re2, term()}.
+
+%% A regular expression compiled to find where it matches: how many
+%% capturing groups it has, and what `regex_find/3' runs.
+-opaque regex_search() :: {regex_search, non_neg_integer(), regex()}.
 
 %% What functions need from the evaluation: the type provider, for
 %% comparing messages, and the regular expression backend.
@@ -443,16 +449,20 @@ regex_backend(Backend) ->
 -spec regex(binary(), regex_backend()) -> regex().
 regex(Pattern, re) ->
     case translate_regex(Pattern) of
-        {ok, Translated} ->
-            case re:compile(Translated, [unicode, dollar_endonly]) of
-                {ok, Compiled} -> {regex, re, Compiled};
-                {error, {Reason, _}} -> regex_error(Pattern, Reason)
-            end;
-        {error, Reason} ->
-            regex_error(Pattern, Reason)
+        {ok, Translated} -> regex_compile(Pattern, Translated, re);
+        {error, Reason} -> regex_error(Pattern, Reason)
     end;
 regex(Pattern, re2) ->
-    try re2:compile(Pattern) of
+    regex_compile(Pattern, Pattern, re2).
+
+%% Compiles what a backend runs for `Pattern', which errors name.
+regex_compile(Pattern, Source, re) ->
+    case re:compile(Source, [unicode, dollar_endonly]) of
+        {ok, Compiled} -> {regex, re, Compiled};
+        {error, {Reason, _}} -> regex_error(Pattern, Reason)
+    end;
+regex_compile(Pattern, Source, re2) ->
+    try re2:compile(Source) of
         {ok, Compiled} -> {regex, re2, Compiled};
         %% RE2's message, as bytes of UTF-8.
         {error, {_Code, Reason, _Arg}} -> regex_error(Pattern, list_to_binary(Reason));
@@ -874,23 +884,111 @@ regex_class_range(Rest, Acc) ->
 matches(S, Regex) ->
     match(S, Regex).
 
-match(S, {regex, re, Compiled}) ->
-    case re:run(S, Compiled, [{capture, none}, {match_limit, ?MATCH_LIMIT}, report_errors]) of
-        match -> true;
-        nomatch -> false;
-        {error, _} -> cel_expr_value:error(<<"regular expression match limit exceeded">>)
+match(S, Regex) ->
+    regex_run(S, Regex, 0, {capture, none}) =:= match.
+
+regex_run(S, {regex, re, Compiled}, Offset, Capture) ->
+    Options = [{offset, Offset}, Capture, {match_limit, ?MATCH_LIMIT}, report_errors],
+    Result =
+        case Offset of
+            0 ->
+                re:run(S, Compiled, Options);
+            _ ->
+                %% re:run checks that all of the subject is UTF-8 every
+                %% time, which would make finding each match in turn take
+                %% time quadratic in the subject. This, which re's own
+                %% global matching runs on, does not: the search from the
+                %% subject's start has checked it.
+                re:internal_run(S, Compiled, Options, false)
+        end,
+    case Result of
+        {error, _} -> cel_expr_value:error(<<"regular expression match limit exceeded">>);
+        _ -> Result
     end;
-match(S, {regex, re2, Compiled}) ->
-    case re2:match(S, Compiled, [{capture, none}]) of
-        match ->
-            true;
-        nomatch ->
-            false;
+regex_run(S, {regex, re2, Compiled}, Offset, Capture) ->
+    case re2:match(S, Compiled, [{offset, Offset}, Capture]) of
         {error, Reason} ->
             cel_expr_value:error(
                 <<"regular expression match failed: ", (atom_to_binary(Reason))/binary>>
-            )
+            );
+        Result ->
+            Result
     end.
+
+%% @doc Compiles a regular expression as {@link regex/2} does, to find
+%% where it matches with {@link regex_find/3}.
+%%
+%% The re2 package does not tell where an empty match is, nor an empty
+%% group from one that took no part in the match. So what runs is the
+%% pattern and, in a group after its own, the character that follows it, or
+%% the subject's end, one of which always does: the match is then empty
+%% only at the subject's end, and the last group begins where the pattern's
+%% match ends. RE2 also has `\B' match between the bytes of a character,
+%% where neither follows, so such matches, which Go's `regexp' does not
+%% find, are left out.
+-spec regex_search(binary(), regex_backend()) -> regex_search().
+regex_search(Pattern, Backend) ->
+    %% The pattern has to compile alone: `a)(b' would in a group.
+    _ = regex(Pattern, Backend),
+    Source = regex_embeddable(Pattern, Backend),
+    %% Matches the empty string without trying the pattern, with a last
+    %% group that takes part, so that both backends list every group.
+    Probe = regex_compile(Pattern, [<<"(?:">>, Source, <<")??()">>], Backend),
+    {match, [_Whole | Groups]} = regex_run(<<>>, Probe, 0, {capture, all, index}),
+    Regex = regex_compile(Pattern, [<<"(?:">>, Source, <<")((?s:.)|\\z)">>], Backend),
+    {regex_search, length(Groups) - 1, Regex}.
+
+%% A valid pattern as its backend runs it, to put in a group: a \Q without
+%% its \E would quote the end of the group too.
+regex_embeddable(Pattern, re) ->
+    {ok, Translated} = translate_regex(Pattern),
+    Translated;
+regex_embeddable(Pattern, re2) ->
+    case regex_quotes_end(Pattern) of
+        true -> [Pattern, <<"\\E">>];
+        false -> Pattern
+    end.
+
+regex_quotes_end(<<"\\Q", Rest/binary>>) ->
+    case binary:split(Rest, <<"\\E">>) of
+        [_, After] -> regex_quotes_end(After);
+        [_] -> true
+    end;
+regex_quotes_end(<<$\\, _, Rest/binary>>) ->
+    regex_quotes_end(Rest);
+regex_quotes_end(<<_, Rest/binary>>) ->
+    regex_quotes_end(Rest);
+regex_quotes_end(<<>>) ->
+    false.
+
+%% @doc How many capturing groups a regular expression has.
+-spec regex_groups(regex_search()) -> non_neg_integer().
+regex_groups({regex_search, Groups, _Regex}) -> Groups.
+
+%% @doc The first match in `S' at or after the byte `Offset': where it
+%% begins and ends, and the text of each capturing group, which is empty
+%% for one that took no part in the match. `S' has to have been searched
+%% from its start before it is from another offset, which has to be a
+%% character's. Fails as {@link matches/2} does.
+-spec regex_find(binary(), regex_search(), non_neg_integer()) ->
+    {non_neg_integer(), non_neg_integer(), [binary()]} | nomatch.
+regex_find(S, {regex_search, Count, Regex}, Offset) ->
+    case regex_run(S, Regex, Offset, {capture, all, index}) of
+        {match, [Whole | Captured]} ->
+            {Groups, [Next]} = lists:split(Count, Captured),
+            {regex_position(Whole, S), regex_position(Next, S), [
+                regex_text(Group, S)
+             || Group <- Groups
+            ]};
+        nomatch ->
+            nomatch
+    end.
+
+regex_position({_, 0}, S) -> byte_size(S);
+regex_position({Start, _}, _S) -> Start.
+
+regex_text({_, 0}, _S) -> <<>>;
+regex_text({Start, Length}, S) -> binary:part(S, Start, Length).
 
 %%% Conversions
 

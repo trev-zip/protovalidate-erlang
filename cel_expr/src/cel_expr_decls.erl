@@ -25,6 +25,7 @@ extension(encoders) -> encoders();
 extension(lists) -> lists();
 extension(math) -> math();
 extension(network) -> network();
+extension(regex) -> regex();
 extension(sets) -> sets();
 extension(Extension) when Extension =:= bindings; Extension =:= block; Extension =:= protos -> [].
 
@@ -338,6 +339,14 @@ network() ->
         {<<"isUnspecified">>, receiver, [?IP], bool},
         {<<"masked">>, receiver, [?CIDR], ?CIDR},
         {<<"prefixLength">>, receiver, [?CIDR], int}
+    ].
+
+regex() ->
+    [
+        {<<"regex.extract">>, global, [string, string], ?OPT(string)},
+        {<<"regex.extractAll">>, global, [string, string], {list, string}},
+        {<<"regex.replace">>, global, [string, string, string], string},
+        {<<"regex.replace">>, global, [string, string, string, int], string}
     ].
 
 sets() ->

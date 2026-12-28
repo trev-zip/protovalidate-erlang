@@ -3,11 +3,11 @@
     "cel-conformance": {
       "flake": false,
       "locked": {
-        "lastModified": 1796930819,
-        "narHash": "sha256-HRRH7NMnZgBCNKvBpJh1RO6AziTb0VodO2dfPP3UD5I=",
+        "lastModified": 1797898874,
+        "narHash": "sha256-Vp+68tFBnMJ9p7uyvbkhyOAZfivmgRXlD0yS7bjKu9w=",
         "owner": "cel-expr",
         "repo": "cel-conformance",
-        "rev": "979ab7aeacf446a72e2efa722e93de74e54628d2",
+        "rev": "20cde099473f1556c341b0e82068d23bcd4618e9",
         "type": "github"
       },
       "original": {
